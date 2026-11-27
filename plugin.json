@@ -1,0 +1,18 @@
+{
+  "name": "agy-file-tree",
+  "displayName": "File Tree",
+  "version": "1.0.0",
+  "description": "Native-style multi-workspace file explorer for Antigravity: split-pane browsing, multi-tab preview & lightweight editing, ripgrep fuzzy/exact search, Git status badges, GFM Markdown rendering, and Ask Agent integration.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "RandZwj",
+    "url": "https://github.com/RandZwj"
+  },
+  "homepage": "https://github.com/RandZwj/agy-file-tree",
+  "repository": "https://github.com/RandZwj/agy-file-tree",
+  "suggestedPrompts": [
+    "Open File Tree",
+    "Browse workspace files and search code",
+    "Preview project documentation"
+  ]
+}

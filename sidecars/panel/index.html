@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>File Tree</title>
+  <link rel="stylesheet" href="/styles.css?v=1.0.3">
+  <script src="/preload.js"></script>
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Top Header -->
+    <header class="panel-header">
+      <div class="header-left">
+        <span class="header-logo" data-tip="File Tree 工作区文件浏览器">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+          </svg>
+        </span>
+        <span id="header-title" class="header-title">正在扫描工作区...</span>
+        <span id="header-badge" class="badge badge-neutral" hidden></span>
+      </div>
+      <div class="header-actions">
+        <button id="btn-new-file" class="icon-btn" data-tip="新建文件">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="12" y1="18" x2="12" y2="12"/>
+            <line x1="9" y1="15" x2="15" y2="15"/>
+          </svg>
+        </button>
+        <button id="btn-new-dir" class="icon-btn" data-tip="新建文件夹">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 10v6"/><path d="M9 13h6"/>
+            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+          </svg>
+        </button>
+        <button id="btn-git-only" class="icon-btn" data-tip="仅看 Git 变更文件">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+          </svg>
+        </button>
+        <button id="btn-toggle-hidden" class="icon-btn" data-tip="显示/隐藏忽略目录">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+        <button id="btn-collapse-all" class="icon-btn" data-tip="折叠全部目录">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>
+          </svg>
+        </button>
+        <button id="btn-toggle-layout" class="icon-btn" data-tip="切换左右 / 上下分栏">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="18" height="18" x="3" y="3" rx="2"/>
+            <path d="M9 3v18"/>
+          </svg>
+        </button>
+        <button id="btn-toggle-tree" class="icon-btn" data-tip="折叠/展开文件树 (Cmd+B)">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="18" height="18" x="3" y="3" rx="2"/>
+            <path d="M9 3v18"/>
+            <path d="m14 9-3 3 3 3"/>
+          </svg>
+        </button>
+        <button id="btn-add-folder" class="icon-btn" data-tip="手动挂载本地目录">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
+            <path d="M12 10v6"/><path d="M9 13h6"/>
+          </svg>
+        </button>
+        <button id="btn-refresh" class="icon-btn" data-tip="刷新文件树">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
+            <path d="M21 3v5h-5"/>
+            <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
+            <path d="M8 16H3v5"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Manual Folder Input Overlay -->
+    <div id="path-input-bar" class="path-input-bar" hidden>
+      <input type="text" id="manual-path-input" placeholder="输入本地项目目录绝对路径..." autocomplete="off" />
+      <button id="btn-apply-path" class="btn btn-primary btn-sm">添加</button>
+      <button id="btn-cancel-path" class="icon-btn" title="取消">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Dual-Mode Search Bar -->
+    <div id="search-bar" class="search-bar">
+      <div class="search-mode-group" role="tablist">
+        <button id="mode-files" class="mode-pill active" data-mode="files" data-tip="按文件名搜索 (Cmd+P)">Files</button>
+        <button id="mode-text" class="mode-pill" data-mode="text" data-tip="按文件内容搜索 (Cmd+Shift+F)">Text</button>
+      </div>
+      <div class="search-input-wrap">
+        <svg class="ico ico-sm search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+        </svg>
+        <input type="text" id="search-input" class="search-input" placeholder="搜索文件名 (支持模糊匹配，如 ordsvc)..." autocomplete="off" />
+        <button id="btn-search-clear" class="icon-btn-xs" hidden data-tip="清空搜索">
+          <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div id="search-opts" class="search-opts">
+        <button id="btn-exact-match" class="opt-pill" data-tip="精确匹配（关闭模糊搜索）">精确</button>
+        <button id="btn-case-sensitive" class="opt-pill" data-tip="区分大小写">Aa</button>
+        <button id="btn-regex" class="opt-pill" hidden data-tip="正则表达式">.*</button>
+      </div>
+    </div>
+    <div id="search-scope-bar" class="search-scope-bar" hidden>
+      <span id="search-scope-label" class="search-scope-label"></span>
+      <button id="btn-clear-scope" class="icon-btn-xs" title="取消目录限定">
+        <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Main Split Workspace -->
+    <div id="split-workspace" class="split-workspace layout-horizontal">
+      <!-- Tree & Search Results Pane -->
+      <aside id="tree-pane" class="tree-pane">
+        <div id="tree-empty" class="empty-state" hidden>
+          <div class="empty-icon-wrap">
+            <svg class="ico ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+            </svg>
+          </div>
+          <div class="empty-title">暂无工作区目录</div>
+          <div class="empty-desc">当前对话未绑定工作区，可点击右上角图标手动挂载本地目录。</div>
+          <button id="btn-empty-add" class="btn btn-primary btn-sm" style="margin-top:10px;">挂载本地目录</button>
+        </div>
+
+        <div id="tree-container" class="tree-container"></div>
+        <div id="search-results" class="search-results" hidden></div>
+      </aside>
+
+      <!-- Draggable Splitter -->
+      <div id="split-resizer" class="split-resizer" hidden></div>
+
+      <!-- Multi-Tab Preview & Lightweight Edit Pane -->
+      <section id="preview-pane" class="preview-pane" hidden>
+        <div id="tab-bar" class="tab-bar"></div>
+
+        <div id="viewer-header" class="viewer-header">
+          <div id="viewer-breadcrumb" class="viewer-breadcrumb"></div>
+          <div class="viewer-actions">
+            <button id="btn-md-mode" class="btn btn-xs" hidden data-tip="切换 Markdown 渲染 / 源码">源码</button>
+            <button id="btn-md-toc" class="btn btn-xs" hidden data-tip="显示/隐藏大纲目录">大纲</button>
+            <button id="btn-edit-toggle" class="btn btn-xs" hidden data-tip="切换轻量编辑模式">编辑</button>
+            <button id="btn-save-file" class="btn btn-xs btn-primary" hidden data-tip="保存文件 (Cmd+S)">保存</button>
+            <button id="btn-wrap-toggle" class="btn btn-xs" hidden data-tip="切换自动换行">折行</button>
+            <button id="btn-find-in-file" class="icon-btn-xs" hidden data-tip="页内查找 (Cmd+F)">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+            </button>
+            <button id="btn-locate-in-tree" class="icon-btn-xs" data-tip="在文件树中定位">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"/><path d="M12 2v3"/><path d="M12 19v3"/><path d="M2 12h3"/><path d="M19 12h3"/>
+              </svg>
+            </button>
+            <button id="btn-open-external" class="icon-btn-xs" data-tip="在外部 IDE / 默认应用中打开">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                <polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+              </svg>
+            </button>
+            <button id="btn-ask-agent" class="btn btn-xs btn-primary" data-tip="发送当前文件或选中行给 Agent">Ask Agent</button>
+          </div>
+        </div>
+
+        <!-- In-page Find Bar -->
+        <div id="inpage-find-bar" class="inpage-find-bar" hidden>
+          <input type="text" id="inpage-find-input" class="find-input" placeholder="在当前文件中查找..." autocomplete="off" />
+          <span id="inpage-find-count" class="find-count">0/0</span>
+          <button id="btn-find-prev" class="icon-btn-xs" title="上一个 (Shift+Enter)">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m18 15-6-6-6 6"/>
+            </svg>
+          </button>
+          <button id="btn-find-next" class="icon-btn-xs" title="下一个 (Enter)">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m6 9 6 6 6-6"/>
+            </svg>
+          </button>
+          <button id="btn-find-close" class="icon-btn-xs" title="关闭 (Esc)">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Line Range Selection Floating Bar -->
+        <div id="line-selection-bar" class="line-selection-bar" hidden>
+          <span id="line-selection-label" class="line-selection-label"></span>
+          <div class="line-selection-actions">
+            <button id="btn-copy-line-ref" class="btn btn-xs">复制引用</button>
+            <button id="btn-ask-line-ref" class="btn btn-xs btn-primary">Ask Agent</button>
+            <button id="btn-clear-line-ref" class="icon-btn-xs" title="取消选择">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="viewer-body" class="viewer-body"></div>
+      </section>
+    </div>
+
+    <!-- Custom Context Menu -->
+    <div id="context-menu" class="context-menu" hidden></div>
+
+    <!-- Create / Rename Entry Modal -->
+    <div id="entry-modal" class="modal-overlay" hidden>
+      <div class="modal-box">
+        <div class="modal-header">
+          <span id="entry-modal-title" class="modal-title">新建文件</span>
+        </div>
+        <div class="modal-body">
+          <div id="entry-modal-hint" class="field-hint"></div>
+          <input type="text" id="entry-modal-input" class="modal-input" autocomplete="off" />
+        </div>
+        <div class="modal-footer">
+          <button id="btn-entry-cancel" class="btn btn-sm">取消</button>
+          <button id="btn-entry-ok" class="btn btn-sm btn-primary">确认</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirmation Modal -->
+    <div id="confirm-modal" class="modal-overlay" hidden>
+      <div class="modal-box">
+        <div class="modal-header">
+          <span id="confirm-title" class="modal-title">确认操作</span>
+        </div>
+        <div id="confirm-body" class="modal-body"></div>
+        <div class="modal-footer">
+          <button id="btn-confirm-cancel" class="btn btn-sm">取消</button>
+          <button id="btn-confirm-ok" class="btn btn-sm btn-danger">确认</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast & Floating Tooltip -->
+    <div id="toast" class="toast" hidden></div>
+    <div id="floating-tooltip" class="floating-tooltip" hidden></div>
+  </div>
+
+  <script src="/app.js?v=1.0.3"></script>
+</body>
+</html>
