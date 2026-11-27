@@ -505,10 +505,25 @@ function getActiveTab() {
 function updateSplitClasses() {
   const split = $('split-workspace');
   const hasPreview = state.tabs.length > 0;
+  if (!hasPreview && state.treeCollapsed) {
+    state.treeCollapsed = false;
+  }
   split.classList.toggle('has-preview', hasPreview);
   split.classList.toggle('tree-collapsed', state.treeCollapsed && hasPreview);
   $('split-resizer').hidden = !hasPreview || state.treeCollapsed;
   $('preview-pane').hidden = !hasPreview;
+  const toggleBtn = $('btn-toggle-tree');
+  if (toggleBtn) {
+    const collapsed = state.treeCollapsed && hasPreview;
+    toggleBtn.classList.toggle('active', collapsed);
+    toggleBtn.classList.toggle('is-disabled', !hasPreview);
+    toggleBtn.setAttribute('aria-disabled', String(!hasPreview));
+    toggleBtn.dataset.tip = !hasPreview
+      ? '打开文件后可折叠文件树 (Cmd+B)'
+      : collapsed
+        ? '展开文件树 (Cmd+B)'
+        : '折叠文件树 (Cmd+B)';
+  }
 }
 
 async function openFileTab(rootPath, relPath, options = {}) {
@@ -1183,8 +1198,31 @@ function setupEvents() {
   );
 
   $('btn-collapse-all').addEventListener('click', () => {
+    let hasExpandedSubdir = false;
     for (const ws of state.workspaces) {
-      state.expandedDirs.set(ws.rootPath, new Set(['']));
+      const set = state.expandedDirs.get(ws.rootPath);
+      if (!set) continue;
+      for (const rel of set) {
+        if (rel !== '') {
+          hasExpandedSubdir = true;
+          break;
+        }
+      }
+      if (hasExpandedSubdir) break;
+    }
+
+    if (hasExpandedSubdir) {
+      // Stage 1: collapse all subdirectories, keeping already-open roots open (never opening collapsed roots)
+      for (const ws of state.workspaces) {
+        const set = state.expandedDirs.get(ws.rootPath);
+        const rootWasOpen = set ? set.has('') : false;
+        state.expandedDirs.set(ws.rootPath, rootWasOpen ? new Set(['']) : new Set());
+      }
+    } else {
+      // Stage 2: no subdirectories are open -> collapse all workspace roots too
+      for (const ws of state.workspaces) {
+        state.expandedDirs.set(ws.rootPath, new Set());
+      }
     }
     renderTree();
   });
@@ -1196,8 +1234,13 @@ function setupEvents() {
   });
 
   $('btn-toggle-tree').addEventListener('click', () => {
+    if (state.tabs.length === 0) {
+      state.treeCollapsed = false;
+      updateSplitClasses();
+      showToast('打开文件后可折叠文件树');
+      return;
+    }
     state.treeCollapsed = !state.treeCollapsed;
-    $('btn-toggle-tree').classList.toggle('active', state.treeCollapsed);
     updateSplitClasses();
   });
 
@@ -1727,6 +1770,7 @@ async function init() {
   } catch {}
 
   applyEffectiveLayout();
+  updateSplitClasses();
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(() => {
       if (state.layoutPref === 'auto') applyEffectiveLayout();
