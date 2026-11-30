@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>File Tree</title>
-  <link rel="stylesheet" href="/styles.css?v=1.0.4">
+  <link rel="stylesheet" href="/styles.css?v=1.1.6">
   <script src="/preload.js"></script>
 </head>
 <body>
@@ -155,9 +155,17 @@
           <div class="viewer-actions">
             <button id="btn-md-mode" class="btn btn-xs" hidden data-tip="切换 Markdown 渲染 / 源码">源码</button>
             <button id="btn-md-toc" class="btn btn-xs" hidden data-tip="显示/隐藏大纲目录">大纲</button>
+            <button id="btn-anno-drawer" class="btn btn-xs" hidden data-tip="查看/管理当前文件批注">批注</button>
+            <button id="btn-submit-annos" class="btn btn-xs btn-primary" hidden data-tip="将当前文件待提交批注一键发给 Agent">提交批注</button>
             <button id="btn-edit-toggle" class="btn btn-xs" hidden data-tip="切换轻量编辑模式">编辑</button>
             <button id="btn-save-file" class="btn btn-xs btn-primary" hidden data-tip="保存文件 (Cmd+S)">保存</button>
             <button id="btn-wrap-toggle" class="btn btn-xs" hidden data-tip="切换自动换行">折行</button>
+            <button id="btn-copy-file" class="icon-btn-xs" hidden data-tip="复制文件全部内容（Markdown 原文 / 代码）">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+              </svg>
+            </button>
             <button id="btn-find-in-file" class="icon-btn-xs" hidden data-tip="页内查找 (Cmd+F)">
               <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
@@ -203,6 +211,7 @@
         <div id="line-selection-bar" class="line-selection-bar" hidden>
           <span id="line-selection-label" class="line-selection-label"></span>
           <div class="line-selection-actions">
+            <button id="btn-annotate-line-ref" class="btn btn-xs">添加批注</button>
             <button id="btn-copy-line-ref" class="btn btn-xs">复制引用</button>
             <button id="btn-ask-line-ref" class="btn btn-xs btn-primary">Ask Agent</button>
             <button id="btn-clear-line-ref" class="icon-btn-xs" title="取消选择">
@@ -213,8 +222,32 @@
           </div>
         </div>
 
+        <!-- Inline Annotations Summary Drawer -->
+        <div id="anno-drawer" class="anno-drawer" hidden>
+          <div class="anno-drawer-header">
+            <span id="anno-drawer-title">当前文件批注</span>
+            <div class="anno-drawer-actions">
+              <button id="btn-anno-clear-sent" class="btn btn-xs" hidden>清除已发送</button>
+              <button id="btn-anno-submit-all" class="btn btn-xs btn-primary" hidden>提交待发批注</button>
+              <button id="btn-anno-drawer-close" class="icon-btn-xs" title="收起批注面板">
+                <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div id="anno-drawer-list" class="anno-drawer-list"></div>
+        </div>
+
         <div id="viewer-body" class="viewer-body"></div>
       </section>
+    </div>
+
+    <!-- Markdown Selection Floating Popover -->
+    <div id="selection-popover" class="selection-popover" hidden>
+      <button id="btn-sel-annotate" class="btn btn-xs btn-primary">添加批注</button>
+      <button id="btn-sel-ask" class="btn btn-xs">Ask Agent</button>
+      <button id="btn-sel-copy" class="btn btn-xs">复制</button>
     </div>
 
     <!-- Custom Context Menu -->
@@ -251,11 +284,32 @@
       </div>
     </div>
 
+    <!-- Mermaid Zoom & Pan Lightbox -->
+    <div id="mermaid-modal" class="mermaid-modal" hidden>
+      <div class="mermaid-modal-bar">
+        <span class="mermaid-modal-title">Mermaid 图表预览（滚轮缩放 · 拖拽平移 · 双击重置）</span>
+        <div class="mermaid-modal-controls">
+          <button id="btn-mmd-zoom-out" class="btn btn-xs" title="缩小 (-)">-</button>
+          <span id="mmd-zoom-label" class="mmd-zoom-label">100%</span>
+          <button id="btn-mmd-zoom-in" class="btn btn-xs" title="放大 (+)">+</button>
+          <button id="btn-mmd-zoom-reset" class="btn btn-xs" title="重置缩放">重置</button>
+          <button id="btn-mmd-close" class="icon-btn-xs" title="关闭 (Esc)">
+            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="mermaid-modal-stage" class="mermaid-modal-stage">
+        <div id="mermaid-modal-viewport" class="mermaid-modal-viewport"></div>
+      </div>
+    </div>
+
     <!-- Toast & Floating Tooltip -->
     <div id="toast" class="toast" hidden></div>
     <div id="floating-tooltip" class="floating-tooltip" hidden></div>
   </div>
 
-  <script src="/app.js?v=1.0.4"></script>
+  <script src="/app.js?v=1.1.6"></script>
 </body>
 </html>

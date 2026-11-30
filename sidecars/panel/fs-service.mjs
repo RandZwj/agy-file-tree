@@ -192,7 +192,7 @@ export async function getWorkspaceGitStatus(rootPath, { force = false } = {}) {
     const { stdout } = await execFileAsync(
       'git',
       ['-C', rootReal, '-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-uall', '-z'],
-      { timeout: 2500, maxBuffer: 4 * 1024 * 1024 }
+      { timeout: 4000, maxBuffer: 4 * 1024 * 1024 }
     );
 
     const tokens = String(stdout || '').split('\0').filter(Boolean);
@@ -230,6 +230,7 @@ export async function getWorkspaceGitStatus(rootPath, { force = false } = {}) {
     gitStatusCache.set(rootReal, { ts: Date.now(), data });
     return data;
   } catch {
+    if (cached?.data) return cached.data;
     return { isGitRepo: true, files: {}, dirs: {}, dirtyCount: 0 };
   }
 }

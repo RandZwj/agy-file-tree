@@ -1,7 +1,19 @@
-import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Response, SidecarApp } from 'sidecar_sdk';
+import {
+  deleteAnnotation,
+  listAnnotations,
+  markAnnotationsSent,
+  upsertAnnotation,
+} from './annotation-service.mjs';
+import {
+  extractConversationReferences,
+  getConversationBrainDir,
+  listConversationArtifacts,
+  resolveLinkTarget,
+} from './context-service.mjs';
 import {
   copyTextMac,
   createEntry,
@@ -33,8 +45,10 @@ const noCacheResponse = (content, contentType) =>
     },
   });
 
-// Track currently authorized workspace roots in memory
+// Track currently authorized workspace roots, conversation brain roots, and read-only cited files
 let allowedRootsMap = new Map(); // resolved rootPath -> workspace descriptor
+const allowedBrainRoots = new Set(); // resolved brain/<conversationId> dirs
+const allowedReadOnlyFiles = new Set(); // exact realpaths of cited/linked files
 
 function requireAllowedRoot(rootPath) {
   const key = resolve(String(rootPath || ''));
@@ -43,6 +57,40 @@ function requireAllowedRoot(rootPath) {
     throw new Error('未授权的工作区根目录，请刷新后重试');
   }
   return entry;
+}
+
+function requireReadableRoot(rootPath, relPath = '') {
+  const key = resolve(String(rootPath || ''));
+  const ws = allowedRootsMap.get(key);
+  if (ws) return { rootPath: ws.rootPath, readOnly: false };
+
+  let realKey = key;
+  try {
+    if (existsSync(key)) realKey = realpathSync(key);
+  } catch {}
+
+  if (allowedBrainRoots.has(realKey)) {
+    return { rootPath: realKey, readOnly: true, isBrain: true };
+  }
+
+  if (relPath) {
+    const candidate = resolve(realKey, String(relPath));
+    try {
+      if (existsSync(candidate)) {
+        const realCandidate = realpathSync(candidate);
+        if (allowedReadOnlyFiles.has(realCandidate)) {
+          return {
+            rootPath: dirname(realCandidate),
+            relPath: basename(realCandidate),
+            readOnly: true,
+            virtualRoot: true,
+          };
+        }
+      }
+    } catch {}
+  }
+
+  throw new Error('未授权的文件路径，请刷新后重试');
 }
 
 function wrapApi(handler) {
@@ -68,6 +116,23 @@ function wrapApi(handler) {
 app.page('/', () => noCacheResponse(readLocal('index.html'), 'text/html; charset=utf-8'));
 app.page('/app.js', () => noCacheResponse(readLocal('app.js'), 'application/javascript; charset=utf-8'));
 app.api('/styles.css', () => noCacheResponse(readLocal('styles.css'), 'text/css; charset=utf-8'), 'GET');
+app.api(
+  '/vendor/mermaid.min.js',
+  () => {
+    const vendorPath = join(HERE, 'vendor', 'mermaid.min.js');
+    if (!existsSync(vendorPath)) {
+      return new Response('// mermaid vendor asset not installed', {
+        status: 404,
+        contentType: 'application/javascript; charset=utf-8',
+      });
+    }
+    return new Response(readFileSync(vendorPath, 'utf8'), {
+      contentType: 'application/javascript; charset=utf-8',
+      headers: { 'Cache-Control': 'public, max-age=86400' },
+    });
+  },
+  'GET'
+);
 
 // ---------------------------------------------------------------------------
 // Workspace & Tree APIs
@@ -142,13 +207,98 @@ app.api(
 );
 
 // ---------------------------------------------------------------------------
+// Conversation Context (Plans & Cited References) + Link Resolution
+// ---------------------------------------------------------------------------
+app.api(
+  '/api/conversation-context',
+  wrapApi(async (data) => {
+    const convId = String(data.conversationId || '');
+    const workspaces = Array.from(allowedRootsMap.values());
+    const { brainRoot, artifacts } = listConversationArtifacts(convId);
+    if (brainRoot) {
+      allowedBrainRoots.add(brainRoot);
+    }
+    const { references, allowedFiles } = extractConversationReferences(convId, workspaces);
+    for (const f of allowedFiles) {
+      allowedReadOnlyFiles.add(f);
+    }
+    return { brainRoot, artifacts, references };
+  })
+);
+
+app.api(
+  '/api/resolve-link',
+  wrapApi(async (data) => {
+    const convId = String(data.conversationId || '');
+    const brainRoot = getConversationBrainDir(convId);
+    if (brainRoot) allowedBrainRoots.add(brainRoot);
+    const workspaces = Array.from(allowedRootsMap.values());
+    const target = resolveLinkTarget(data.href || '', {
+      currentRootPath: data.currentRootPath || '',
+      currentRelPath: data.currentRelPath || '',
+      workspaces,
+      brainRoot,
+      allowBrainExternalReadOnly: true,
+    });
+    if (target.kind === 'file' && target.realPath && target.virtualRoot) {
+      allowedReadOnlyFiles.add(target.realPath);
+    }
+    return { target };
+  })
+);
+
+// ---------------------------------------------------------------------------
+// Inline Annotations Persistence APIs
+// ---------------------------------------------------------------------------
+app.api(
+  '/api/annotations/list',
+  wrapApi(async (data) => {
+    const annotations = listAnnotations(data.conversationId || 'default', {
+      rootPath: data.rootPath || '',
+      relPath: data.relPath || '',
+      status: data.status || '',
+    });
+    return { annotations };
+  })
+);
+
+app.api(
+  '/api/annotations/upsert',
+  wrapApi(async (data) => upsertAnnotation(data.conversationId || 'default', data))
+);
+
+app.api(
+  '/api/annotations/delete',
+  wrapApi(async (data) =>
+    deleteAnnotation(data.conversationId || 'default', {
+      id: data.id || '',
+      clearSent: Boolean(data.clearSent),
+      rootPath: data.rootPath || '',
+      relPath: data.relPath || '',
+    })
+  )
+);
+
+app.api(
+  '/api/annotations/mark-sent',
+  wrapApi(async (data) => markAnnotationsSent(data.conversationId || 'default', data.ids || []))
+);
+
+// ---------------------------------------------------------------------------
 // File Read, Lightweight Edit & Safe OS Operations
 // ---------------------------------------------------------------------------
 app.api(
   '/api/read-file',
   wrapApi(async (data) => {
-    const ws = requireAllowedRoot(data.rootPath);
-    const file = readFilePreview(ws.rootPath, data.relPath || '');
+    const target = requireReadableRoot(data.rootPath, data.relPath || '');
+    const rel = target.relPath || data.relPath || '';
+    const file = readFilePreview(target.rootPath, rel);
+    if (target.readOnly) {
+      file.editable = false;
+      file.readOnly = true;
+      file.isBrain = Boolean(target.isBrain);
+      file.virtualRoot = Boolean(target.virtualRoot);
+    }
     return { file };
   })
 );
@@ -156,8 +306,8 @@ app.api(
 app.api(
   '/api/raw-image',
   wrapApi(async (data) => {
-    const ws = requireAllowedRoot(data.rootPath);
-    return readRawImage(ws.rootPath, data.relPath || '', data.baseRelDir || '');
+    const target = requireReadableRoot(data.rootPath, data.relPath || '');
+    return readRawImage(target.rootPath, data.relPath || '', data.baseRelDir || '');
   })
 );
 
@@ -199,8 +349,9 @@ app.api(
 app.api(
   '/api/reveal',
   wrapApi(async (data) => {
-    const ws = requireAllowedRoot(data.rootPath);
-    const target = data.relPath ? join(ws.rootPath, data.relPath) : ws.rootPath;
+    const targetRoot = requireReadableRoot(data.rootPath, data.relPath || '');
+    const rel = targetRoot.relPath || data.relPath || '';
+    const target = rel ? join(targetRoot.rootPath, rel) : targetRoot.rootPath;
     return revealInFinder(target);
   })
 );
@@ -208,8 +359,9 @@ app.api(
 app.api(
   '/api/open-external',
   wrapApi(async (data) => {
-    const ws = requireAllowedRoot(data.rootPath);
-    const target = data.relPath ? join(ws.rootPath, data.relPath) : ws.rootPath;
+    const targetRoot = requireReadableRoot(data.rootPath, data.relPath || '');
+    const rel = targetRoot.relPath || data.relPath || '';
+    const target = rel ? join(targetRoot.rootPath, rel) : targetRoot.rootPath;
     return openInExternalApp(target, data.editor || 'auto');
   })
 );

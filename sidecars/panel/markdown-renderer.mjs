@@ -1,5 +1,39 @@
-// Two-phase GFM Markdown Renderer (zero external deps, shared by browser & Node tests)
+// Two-phase GFM + Plan-grade Markdown Renderer (zero external deps, shared by browser & Node tests)
 import { escapeHtml, highlightCode } from './syntax-highlighter.mjs';
+
+const FILE_PILL_ICON =
+  '<svg class="md-pill-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/>' +
+  '<polyline points="14 2 14 8 20 8"/>' +
+  '</svg>';
+
+const ALERT_MAP = {
+  NOTE: {
+    cls: 'note',
+    label: 'Note',
+    icon: '<svg class="md-alert-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+  },
+  TIP: {
+    cls: 'tip',
+    label: 'Tip',
+    icon: '<svg class="md-alert-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>',
+  },
+  IMPORTANT: {
+    cls: 'important',
+    label: 'Important',
+    icon: '<svg class="md-alert-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v4"/><path d="M12 14h.01"/></svg>',
+  },
+  WARNING: {
+    cls: 'warning',
+    label: 'Warning',
+    icon: '<svg class="md-alert-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+  },
+  CAUTION: {
+    cls: 'caution',
+    label: 'Caution',
+    icon: '<svg class="md-alert-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+  },
+};
 
 function slugifyHeading(text, usedSlugs) {
   const base =
@@ -42,8 +76,25 @@ function sanitizeHref(href) {
   return trimmed;
 }
 
+function extractLineBadgeFromHref(href) {
+  const hashIdx = href.indexOf('#');
+  if (hashIdx === -1) return '';
+  const frag = href.slice(hashIdx + 1);
+  const m = frag.match(/^L?(\d+)(?:-L?(\d+))?$/i);
+  if (!m) return '';
+  return m[2] && m[2] !== m[1] ? `L${m[1]}-${m[2]}` : `L${m[1]}`;
+}
+
+function isLocalFileHref(href) {
+  if (!href || href.startsWith('#')) return false;
+  if (/^(https?:|mailto:|tel:|data:|javascript:|vbscript:|sidecar:|customization:)/i.test(href)) {
+    return false;
+  }
+  return true;
+}
+
 function renderInline(text, options = {}) {
-  const { baseRelDir = '' } = options;
+  const { baseRelDir = '', isHeading = false } = options;
   const placeholders = [];
   const stash = (html) => {
     const token = `\u0000PH${placeholders.length}\u0000`;
@@ -58,7 +109,22 @@ function renderInline(text, options = {}) {
     return stash(`<code class="md-inline-code">${escapeHtml(code.trim())}</code>`);
   });
 
-  // 2. Images ![alt](url "title")
+  // 2. Plan change badges inside headings: [NEW], [MODIFY], [DELETE]
+  if (isHeading) {
+    str = str.replace(/\[(NEW|MODIFY|DELETE)\]/g, (_, kind) => {
+      const cls = kind.toLowerCase();
+      return stash(`<span class="md-plan-badge md-plan-badge-${cls}">${kind}</span>`);
+    });
+  }
+
+  // 3. Safe inline HTML tags (<kbd>, <mark>, <br>, <sup>, <sub>)
+  str = str.replace(/<br\s*\/?>/gi, () => stash('<br />'));
+  str = str.replace(/<(kbd|mark|sup|sub)>([^<]{1,120})<\/\1>/gi, (_, tag, inner) => {
+    const t = tag.toLowerCase();
+    return stash(`<${t} class="md-${t}">${escapeHtml(inner)}</${t}>`);
+  });
+
+  // 4. Images ![alt](url "title")
   str = str.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, alt, url, title) => {
     const cleanUrl = sanitizeHref(url);
     const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
@@ -73,21 +139,39 @@ function renderInline(text, options = {}) {
     );
   });
 
-  // 3. Links [text](url "title")
+  // 5. Links [text](url "title")
   str = str.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, label, url, title) => {
     const safeUrl = sanitizeHref(url);
     const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+    if (safeUrl.startsWith('#')) {
+      return stash(
+        `<a class="md-link md-anchor-link" href="${escapeHtml(safeUrl)}" data-anchor="${escapeHtml(safeUrl.slice(1))}"${titleAttr}>${renderInline(label, { ...options, isHeading: false })}</a>`
+      );
+    }
+    if (/^file:\/\//i.test(safeUrl) || isLocalFileHref(safeUrl)) {
+      const lineBadge = extractLineBadgeFromHref(safeUrl);
+      const lineHtml = lineBadge
+        ? `<span class="md-file-pill-line">${escapeHtml(lineBadge)}</span>`
+        : '';
+      return stash(
+        `<a class="md-file-pill" href="${escapeHtml(safeUrl)}" data-file-href="${escapeHtml(safeUrl)}"${titleAttr || ` title="${escapeHtml(safeUrl)}"`}>` +
+          `${FILE_PILL_ICON}` +
+          `<span class="md-file-pill-label">${renderInline(label, { ...options, isHeading: false })}</span>` +
+          `${lineHtml}` +
+          `</a>`
+      );
+    }
     const isExternal = /^https?:/i.test(safeUrl);
     const targetAttrs = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
     return stash(
-      `<a class="md-link" href="${escapeHtml(safeUrl)}"${titleAttr}${targetAttrs}>${renderInline(label, options)}</a>`
+      `<a class="md-link" href="${escapeHtml(safeUrl)}"${titleAttr}${targetAttrs}>${renderInline(label, { ...options, isHeading: false })}</a>`
     );
   });
 
-  // 4. Escape remaining raw HTML before emphasis
+  // 6. Escape remaining raw HTML before emphasis
   str = escapeHtml(str);
 
-  // 5. Bold + Italic, Bold, Italic, Strikethrough
+  // 7. Bold + Italic, Bold, Italic, Strikethrough
   str = str.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
   str = str.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   str = str.replace(/__([^_]+)__/g, '<strong>$1</strong>');
@@ -95,12 +179,12 @@ function renderInline(text, options = {}) {
   str = str.replace(/(^|[^a-zA-Z0-9])_([^_\n]+)_(?=[^a-zA-Z0-9]|$)/g, '$1<em>$2</em>');
   str = str.replace(/~~([^~]+)~~/g, '<del>$1</del>');
 
-  // 6. Autolinks
+  // 8. Autolinks
   str = str.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, prefix, url) => {
     return `${prefix}<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
   });
 
-  // 7. Restore stashed inline tokens
+  // 9. Restore stashed inline tokens
   return str.replace(/\u0000PH(\d+)\u0000/g, (_, idx) => placeholders[Number(idx)] ?? '');
 }
 
@@ -150,7 +234,6 @@ function renderListBlock(lines, startIndex, options) {
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) {
-      // Allow single blank line if next non-empty line continues same or deeper list
       if (i + 1 < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i + 1])) {
         i++;
         continue;
@@ -179,14 +262,13 @@ function renderListBlock(lines, startIndex, options) {
     const taskMatch = content.match(/^\[( |x|X)\]\s+(.*)$/);
     if (taskMatch) {
       const checked = taskMatch[1].toLowerCase() === 'x';
-      itemClass = ' class="md-task-item"';
-      content = `<input type="checkbox" class="md-checkbox" disabled${checked ? ' checked' : ''} /> ${renderInline(taskMatch[2], options)}`;
+      itemClass = ` class="md-task-item${checked ? ' checked' : ''}"`;
+      content = `<input type="checkbox" class="md-checkbox" disabled${checked ? ' checked' : ''} /><span>${renderInline(taskMatch[2], options)}</span>`;
     } else {
       content = renderInline(content, options);
     }
     i++;
 
-    // Gather continuation lines indented deeper than marker
     while (i < lines.length) {
       const next = lines[i];
       if (!next.trim()) break;
@@ -208,15 +290,45 @@ function renderListBlock(lines, startIndex, options) {
   };
 }
 
-const ALERT_MAP = {
-  NOTE: { cls: 'note', label: 'Note' },
-  TIP: { cls: 'tip', label: 'Tip' },
-  IMPORTANT: { cls: 'important', label: 'Important' },
-  WARNING: { cls: 'warning', label: 'Warning' },
-  CAUTION: { cls: 'caution', label: 'Caution' },
-};
+function renderDiffCodeHtml(rawCode) {
+  return String(rawCode || '')
+    .split('\n')
+    .map((line) => {
+      const escaped = escapeHtml(line);
+      if (line.startsWith('+++') || line.startsWith('---')) {
+        return `<span class="md-diff-line md-diff-meta">${escaped || ' '}</span>`;
+      }
+      if (line.startsWith('@@')) {
+        return `<span class="md-diff-line md-diff-hunk">${escaped || ' '}</span>`;
+      }
+      if (line.startsWith('+')) {
+        return `<span class="md-diff-line md-diff-add">${escaped || ' '}</span>`;
+      }
+      if (line.startsWith('-')) {
+        return `<span class="md-diff-line md-diff-del">${escaped || ' '}</span>`;
+      }
+      return `<span class="md-diff-line">${escaped || ' '}</span>`;
+    })
+    .join('\n');
+}
 
-function renderBlocks(lines, options, toc, usedSlugs) {
+function wrapAnnotatableBlock(innerHtml, lineStart, lineEnd, ctx) {
+  if (ctx.nested) return innerHtml;
+  const blockId = `blk-${ctx.blockSeq++}`;
+  return (
+    `<div class="md-block" data-block-id="${blockId}" data-line-start="${lineStart}" data-line-end="${lineEnd}">` +
+    `<button type="button" class="md-block-anno-btn" data-anno-block="${blockId}" title="针对此段落添加批注">` +
+    `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">` +
+    `<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>` +
+    `<path d="M12 8v6"/><path d="M9 11h6"/>` +
+    `</svg>` +
+    `</button>` +
+    `${innerHtml}` +
+    `</div>`
+  );
+}
+
+function renderBlocks(lines, options, toc, usedSlugs, ctx) {
   const html = [];
   let i = 0;
 
@@ -229,13 +341,15 @@ function renderBlocks(lines, options, toc, usedSlugs) {
       continue;
     }
 
+    const startLine = ctx.lineOffset + i;
+
     // 1. Fenced code block (``` or ~~~, up to 3 leading spaces)
     const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})([^`]*)$/);
     if (fenceMatch) {
       const fence = fenceMatch[1];
       const fenceChar = fence[0];
       const fenceLen = fence.length;
-      const lang = fenceMatch[2].trim().split(/\s+/)[0] || 'text';
+      const lang = (fenceMatch[2].trim().split(/\s+/)[0] || 'text').toLowerCase();
       const codeLines = [];
       i++;
       while (i < lines.length) {
@@ -247,66 +361,136 @@ function renderBlocks(lines, options, toc, usedSlugs) {
         codeLines.push(lines[i]);
         i++;
       }
+      const endLine = ctx.lineOffset + i - 1;
       const rawCode = codeLines.join('\n');
-      const highlighted = highlightCode(rawCode, lang);
-      const codeId = `md-code-${html.length}-${i}`;
-      html.push(
-        `<div class="md-code-block" data-lang="${escapeHtml(lang)}">` +
+      const codeId = `md-code-${ctx.codeSeq++}`;
+
+      if (lang === 'mermaid') {
+        const mmdId = `mmd-${ctx.mermaidSeq++}`;
+        const highlighted = highlightCode(rawCode, 'text');
+        const blockHtml =
+          `<div class="md-code-block md-mermaid-block" data-lang="mermaid">` +
           `<div class="md-code-header">` +
-          `<span class="md-code-lang">${escapeHtml(lang)}</span>` +
+          `<span class="md-code-lang">mermaid</span>` +
+          `<div class="md-code-header-actions">` +
+          `<button type="button" class="md-code-action md-mermaid-zoom" data-mermaid-zoom="${mmdId}" title="放大预览图表">放大</button>` +
+          `<button type="button" class="md-code-action md-mermaid-toggle" data-mermaid-toggle="${mmdId}">源码</button>` +
           `<button type="button" class="md-code-copy" data-copy-target="${codeId}" title="复制代码">复制</button>` +
           `</div>` +
-          `<pre class="md-pre"><code id="${codeId}">${highlighted}</code></pre>` +
-          `</div>`
-      );
+          `</div>` +
+          `<div class="md-mermaid-canvas" id="${mmdId}" data-mermaid-source="${escapeHtml(rawCode)}">` +
+          `<div class="md-mermaid-loading">正在渲染 Mermaid 图表...</div>` +
+          `</div>` +
+          `<pre class="md-pre md-mermaid-source" data-mermaid-src-for="${mmdId}" hidden><code id="${codeId}">${highlighted}</code></pre>` +
+          `</div>`;
+        html.push(wrapAnnotatableBlock(blockHtml, startLine, endLine, ctx));
+        continue;
+      }
+
+      const highlighted = lang === 'diff' ? renderDiffCodeHtml(rawCode) : highlightCode(rawCode, lang);
+      const blockHtml =
+        `<div class="md-code-block${lang === 'diff' ? ' md-code-diff' : ''}" data-lang="${escapeHtml(lang)}">` +
+        `<div class="md-code-header">` +
+        `<span class="md-code-lang">${escapeHtml(lang)}</span>` +
+        `<button type="button" class="md-code-copy" data-copy-target="${codeId}" title="复制代码">复制</button>` +
+        `</div>` +
+        `<pre class="md-pre"><code id="${codeId}">${highlighted}</code></pre>` +
+        `</div>`;
+      html.push(wrapAnnotatableBlock(blockHtml, startLine, endLine, ctx));
       continue;
     }
 
-    // 2. ATX Heading (# .. ######)
+    // 2. Collapsible <details> block
+    if (/^\s*<details\b[^>]*>\s*$/i.test(line)) {
+      const innerLines = [];
+      let summaryText = '展开详情';
+      i++;
+      while (i < lines.length && !/^\s*<\/details>\s*$/i.test(lines[i])) {
+        const sumMatch = lines[i].match(/^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>\s*$/i);
+        if (sumMatch) {
+          summaryText = sumMatch[1].trim() || summaryText;
+        } else {
+          innerLines.push(lines[i]);
+        }
+        i++;
+      }
+      if (i < lines.length && /^\s*<\/details>\s*$/i.test(lines[i])) i++;
+      const endLine = ctx.lineOffset + i - 1;
+      const inner = renderBlocks(innerLines, options, toc, usedSlugs, {
+        ...ctx,
+        nested: true,
+        lineOffset: startLine + 1,
+      });
+      const detailsHtml =
+        `<details class="md-details">` +
+        `<summary class="md-summary">${renderInline(summaryText, options)}</summary>` +
+        `<div class="md-details-body">${inner}</div>` +
+        `</details>`;
+      html.push(wrapAnnotatableBlock(detailsHtml, startLine, endLine, ctx));
+      continue;
+    }
+
+    // 3. ATX Heading (# .. ######)
     const headingMatch = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
       const rawTitle = headingMatch[2].trim();
-      const id = slugifyHeading(rawTitle, usedSlugs);
-      toc.push({ level, id, text: rawTitle });
-      html.push(`<h${level} id="${escapeHtml(id)}" class="md-h md-h${level}">${renderInline(rawTitle, options)}</h${level}>`);
+      const plainTitle = rawTitle.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/`/g, '');
+      const id = slugifyHeading(plainTitle, usedSlugs);
+      toc.push({ level, id, text: plainTitle });
+      const headingHtml = `<h${level} id="${escapeHtml(id)}" class="md-h md-h${level}">${renderInline(rawTitle, { ...options, isHeading: true })}</h${level}>`;
+      html.push(wrapAnnotatableBlock(headingHtml, startLine, startLine, ctx));
       i++;
       continue;
     }
 
-    // 3. Horizontal rule
+    // 4. Horizontal rule
     if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
       html.push('<hr class="md-hr" />');
       i++;
       continue;
     }
 
-    // 4. Blockquote / GitHub Alert
+    // 5. Blockquote / GitHub Alert (supports both standalone [!NOTE] and same-line [!NOTE] text)
     if (/^\s{0,3}>\s?/.test(line)) {
       const quoteLines = [];
       while (i < lines.length && /^\s{0,3}>\s?/.test(lines[i])) {
         quoteLines.push(lines[i].replace(/^\s{0,3}>\s?/, ''));
         i++;
       }
-      const alertMatch = quoteLines[0]?.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i);
+      const endLine = ctx.lineOffset + i - 1;
+      const alertMatch = quoteLines[0]?.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s+(.*))?$/i);
       if (alertMatch) {
         const key = alertMatch[1].toUpperCase();
         const meta = ALERT_MAP[key];
-        const inner = renderBlocks(quoteLines.slice(1), options, toc, usedSlugs);
-        html.push(
+        const bodyLines = alertMatch[2]
+          ? [alertMatch[2], ...quoteLines.slice(1)]
+          : quoteLines.slice(1);
+        const inner = renderBlocks(bodyLines, options, toc, usedSlugs, {
+          ...ctx,
+          nested: true,
+          lineOffset: startLine,
+        });
+        const alertHtml =
           `<div class="md-alert md-alert-${meta.cls}">` +
-            `<div class="md-alert-title">${meta.label}</div>` +
-            `<div class="md-alert-body">${inner}</div>` +
-            `</div>`
-        );
+          `<div class="md-alert-title">${meta.icon}<span>${meta.label}</span></div>` +
+          `<div class="md-alert-body">${inner}</div>` +
+          `</div>`;
+        html.push(wrapAnnotatableBlock(alertHtml, startLine, endLine, ctx));
       } else {
-        const inner = renderBlocks(quoteLines, options, toc, usedSlugs);
-        html.push(`<blockquote class="md-blockquote">${inner}</blockquote>`);
+        const inner = renderBlocks(quoteLines, options, toc, usedSlugs, {
+          ...ctx,
+          nested: true,
+          lineOffset: startLine,
+        });
+        html.push(
+          wrapAnnotatableBlock(`<blockquote class="md-blockquote">${inner}</blockquote>`, startLine, endLine, ctx)
+        );
       }
       continue;
     }
 
-    // 5. GFM Table (header + separator)
+    // 6. GFM Table (header + separator)
     if (line.includes('|') && i + 1 < lines.length) {
       const aligns = parseTableAlignments(lines[i + 1]);
       if (aligns) {
@@ -317,6 +501,7 @@ function renderBlocks(lines, options, toc, usedSlugs) {
           rows.push(splitTableRow(lines[i]));
           i++;
         }
+        const endLine = ctx.lineOffset + i - 1;
         const ths = headerCells
           .map((c, idx) => {
             const align = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : '';
@@ -334,28 +519,29 @@ function renderBlocks(lines, options, toc, usedSlugs) {
             return `<tr>${tds}</tr>`;
           })
           .join('');
-        html.push(
-          `<div class="md-table-wrap"><table class="md-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`
-        );
+        const tableHtml = `<div class="md-table-wrap"><table class="md-table"><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table></div>`;
+        html.push(wrapAnnotatableBlock(tableHtml, startLine, endLine, ctx));
         continue;
       }
     }
 
-    // 6. Lists (nested UL / OL / Task list)
+    // 7. Lists (nested UL / OL / Task list)
     if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
       const listRes = renderListBlock(lines, i, options);
-      html.push(listRes.html);
+      const endLine = ctx.lineOffset + listRes.nextIndex - 1;
+      html.push(wrapAnnotatableBlock(listRes.html, startLine, endLine, ctx));
       i = listRes.nextIndex;
       continue;
     }
 
-    // 7. Paragraph (consume until blank line or block starter)
+    // 8. Paragraph (consume until blank line or block starter)
     const paraLines = [];
     while (i < lines.length) {
       const cur = lines[i];
       if (!cur.trim()) break;
       if (
         /^\s{0,3}(`{3,}|~{3,})/.test(cur) ||
+        /^\s*<details\b[^>]*>\s*$/i.test(cur) ||
         /^\s{0,3}#{1,6}\s+/.test(cur) ||
         /^\s{0,3}>\s?/.test(cur) ||
         /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(cur) ||
@@ -369,7 +555,10 @@ function renderBlocks(lines, options, toc, usedSlugs) {
       paraLines.push(cur.trim());
       i++;
     }
-    html.push(`<p class="md-p">${renderInline(paraLines.join(' '), options)}</p>`);
+    const endLine = ctx.lineOffset + i - 1;
+    html.push(
+      wrapAnnotatableBlock(`<p class="md-p">${renderInline(paraLines.join(' '), options)}</p>`, startLine, endLine, ctx)
+    );
   }
 
   return html.join('\n');
@@ -380,6 +569,13 @@ export function renderMarkdown(markdown = '', options = {}) {
   const lines = normalized.split('\n');
   const toc = [];
   const usedSlugs = new Set();
-  const html = renderBlocks(lines, options, toc, usedSlugs);
+  const ctx = {
+    nested: false,
+    lineOffset: 1,
+    blockSeq: 1,
+    codeSeq: 1,
+    mermaidSeq: 1,
+  };
+  const html = renderBlocks(lines, options, toc, usedSlugs, ctx);
   return { html, toc };
 }
