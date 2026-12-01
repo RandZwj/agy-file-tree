@@ -22,7 +22,8 @@ const ICONS = {
   close: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
 };
 
-const EXTRA_ROOTS_KEY = 'file-tree:extra-roots:v1';
+const LEGACY_EXTRA_ROOTS_KEY = 'file-tree:extra-roots:v1';
+const EXTRA_ROOTS_SCOPED_KEY = 'file-tree:extra-roots:v2';
 const LAYOUT_PREF_KEY = 'file-tree:layout-pref:v1';
 const SPLIT_SIZE_KEY = 'file-tree:split-size:v1';
 const MAX_TABS = 16;
@@ -30,6 +31,10 @@ const MAX_TABS = 16;
 const state = {
   conversationId: 'default',
   workspaceUris: [],
+  hasLiveSidecarUris: false,
+  liveWorkspaceUris: null,
+  lastWorkspaceSig: '',
+  extraRootsScopeKey: '',
   extraRoots: [],
   workspaces: [],
   showHidden: false,
@@ -138,66 +143,177 @@ async function fetchApi(path, body = null) {
   return res.json();
 }
 
-async function resolveAllWorkspaceUris() {
+function normalizePathComparable(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('file://')) {
+    try {
+      s = decodeURIComponent(s.replace(/^file:\/\//i, ''));
+    } catch {
+      s = s.replace(/^file:\/\//i, '');
+    }
+  }
+  while (s.length > 1 && s.endsWith('/')) {
+    s = s.slice(0, -1);
+  }
+  return s;
+}
+
+function getCurrentConversationId() {
   const s = getSidecar();
-  const convId =
+  return (
     s?.conversationId ||
     new URLSearchParams(window.location.search).get('conversationId') ||
-    'default';
-  state.conversationId = convId;
+    'default'
+  );
+}
 
+function getExtraRootsScopeKey(convId, nativeUris = []) {
+  const normalized = Array.from(
+    new Set(
+      (Array.isArray(nativeUris) ? nativeUris : [])
+        .map((u) => normalizePathComparable(u))
+        .filter(Boolean)
+    )
+  ).sort();
+  if (normalized.length > 0) {
+    return `ws:${normalized.join('|')}`;
+  }
+  return `conv:${convId || 'default'}`;
+}
+
+function migrateLegacyExtraRoots() {
+  try {
+    // Clear legacy global extra-roots list that previously leaked across all workspaces
+    if (localStorage.getItem(LEGACY_EXTRA_ROOTS_KEY) !== null) {
+      localStorage.removeItem(LEGACY_EXTRA_ROOTS_KEY);
+    }
+  } catch {}
+}
+
+function readScopedExtraRootsMap() {
+  try {
+    const raw = localStorage.getItem(EXTRA_ROOTS_SCOPED_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadExtraRoots(scopeKey = state.extraRootsScopeKey) {
+  if (!scopeKey) return [];
+  const map = readScopedExtraRootsMap();
+  const list = map[scopeKey];
+  return Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x.trim()) : [];
+}
+
+function saveExtraRoots(list, scopeKey = state.extraRootsScopeKey) {
+  if (!scopeKey) return;
+  try {
+    const map = readScopedExtraRootsMap();
+    const cleaned = Array.from(
+      new Set((Array.isArray(list) ? list : []).map((x) => String(x || '').trim()).filter(Boolean))
+    );
+    if (cleaned.length === 0) {
+      delete map[scopeKey];
+    } else {
+      map[scopeKey] = cleaned;
+    }
+    localStorage.setItem(EXTRA_ROOTS_SCOPED_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+async function fetchLiveSidecarUris(timeoutMs = 1500) {
+  const s = getSidecar();
+  if (!s || typeof s.getWorkspaceUris !== 'function') {
+    return { ok: false, uris: [] };
+  }
+  try {
+    const sidecarUris = await Promise.race([
+      s.getWorkspaceUris(),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs)),
+    ]);
+    if (Array.isArray(sidecarUris)) {
+      const cleaned = Array.from(new Set(sidecarUris.filter((u) => typeof u === 'string' && u.trim())));
+      return { ok: true, uris: cleaned };
+    }
+  } catch {}
+  return { ok: false, uris: [] };
+}
+
+async function fetchConversationMetadataUris(convId) {
   const uris = new Set();
-  if (convId && convId !== 'default') {
-    try {
-      const metaRes = await fetchApi('/_sidecar/get-conversation-metadata', {
-        conversationId: convId,
-      });
-      const meta =
-        metaRes?.response?.conversationMetadata?.metadata ||
-        metaRes?.response?.conversation_metadata?.metadata;
-      if (Array.isArray(meta?.workspaces)) {
-        for (const w of meta.workspaces) {
-          if (w?.workspaceFolderAbsoluteUri) uris.add(w.workspaceFolderAbsoluteUri);
-        }
+  if (!convId || convId === 'default') return [];
+  try {
+    const metaRes = await fetchApi('/_sidecar/get-conversation-metadata', {
+      conversationId: convId,
+    });
+    const meta =
+      metaRes?.response?.conversationMetadata?.metadata ||
+      metaRes?.response?.conversation_metadata?.metadata;
+    if (Array.isArray(meta?.workspaces)) {
+      for (const w of meta.workspaces) {
+        if (w?.workspaceFolderAbsoluteUri) uris.add(w.workspaceFolderAbsoluteUri);
       }
-      if (Array.isArray(meta?.workspaceUris)) {
-        for (const u of meta.workspaceUris) {
-          if (u) uris.add(u);
-        }
+    }
+    if (Array.isArray(meta?.workspaceUris)) {
+      for (const u of meta.workspaceUris) {
+        if (u) uris.add(u);
       }
-    } catch {}
-  }
-
-  if (s && typeof s.getWorkspaceUris === 'function') {
-    try {
-      const sidecarUris = await Promise.race([
-        s.getWorkspaceUris(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 350)),
-      ]);
-      if (Array.isArray(sidecarUris)) {
-        for (const u of sidecarUris) {
-          if (u) uris.add(u);
-        }
-      }
-    } catch {}
-  }
+    }
+  } catch {}
   return Array.from(uris);
 }
 
-function loadExtraRoots() {
-  try {
-    const raw = localStorage.getItem(EXTRA_ROOTS_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+async function resolveAllWorkspaceUris({ skipMetaIfLive = false } = {}) {
+  const prevConvId = state.conversationId;
+  const convId = getCurrentConversationId();
+  if (prevConvId && convId !== prevConvId) {
+    state.hasLiveSidecarUris = false;
+    state.liveWorkspaceUris = null;
   }
+  state.conversationId = convId;
+
+  // Prefer live host workspace URIs; never union stale creation-time conversation metadata on top of live URIs
+  const live = await fetchLiveSidecarUris(1500);
+  if (live.ok) {
+    if (live.uris.length > 0) {
+      state.hasLiveSidecarUris = true;
+      state.liveWorkspaceUris = live.uris;
+      return live.uris;
+    }
+    if (state.hasLiveSidecarUris) {
+      state.liveWorkspaceUris = [];
+      return [];
+    }
+  } else if (Array.isArray(state.liveWorkspaceUris)) {
+    return state.liveWorkspaceUris;
+  }
+
+  if (skipMetaIfLive && state.hasLiveSidecarUris) {
+    return state.workspaceUris || [];
+  }
+
+  return fetchConversationMetadataUris(convId);
 }
 
-function saveExtraRoots(list) {
-  try {
-    localStorage.setItem(EXTRA_ROOTS_KEY, JSON.stringify(list));
-  } catch {}
+async function removeExtraRoot(rootPath, rawInput = '', name = '') {
+  const scopeKey = state.extraRootsScopeKey;
+  const targetNorm = normalizePathComparable(rootPath);
+  const rawNorm = normalizePathComparable(rawInput);
+  const prevList = loadExtraRoots(scopeKey);
+  const nextList = prevList.filter((item) => {
+    const itemNorm = normalizePathComparable(item);
+    if (item === rootPath || (rawInput && item === rawInput)) return false;
+    if (targetNorm && itemNorm === targetNorm) return false;
+    if (rawNorm && itemNorm === rawNorm) return false;
+    return true;
+  });
+  saveExtraRoots(nextList, scopeKey);
+  migrateLegacyExtraRoots();
+  await syncWorkspaces(true);
+  showToast(`已移除挂载目录: ${name || rootPath}`);
 }
 
 function getFileIconSvg(name, type, expanded = false) {
@@ -223,11 +339,17 @@ function formatBytes(bytes) {
 // ---------------------------------------------------------------------------
 async function syncWorkspaces(forceReload = false) {
   try {
+    const prevConvId = state.conversationId;
     const uris = await resolveAllWorkspaceUris();
+    const convChanged = prevConvId && state.conversationId !== prevConvId;
+    const scopeKey = getExtraRootsScopeKey(state.conversationId, uris);
     state.workspaceUris = uris;
-    state.extraRoots = loadExtraRoots();
+    state.extraRootsScopeKey = scopeKey;
+    state.extraRoots = loadExtraRoots(scopeKey);
+    state.lastWorkspaceSig = `${state.conversationId}::${uris.map(normalizePathComparable).sort().join('|')}::${state.extraRoots.join('|')}`;
 
     const res = await fetchApi('/api/workspaces', {
+      conversationId: state.conversationId,
       workspaceUris: state.workspaceUris,
       extraRoots: state.extraRoots,
     });
@@ -253,6 +375,24 @@ async function syncWorkspaces(forceReload = false) {
           : 0;
     return { ...ws, dirtyCount: preserved };
   });
+
+  // Prune caches and search scope for workspaces that were removed or switched away
+  const activeRootSet = new Set(state.workspaces.map((ws) => ws.rootPath));
+  for (const key of Array.from(state.expandedDirs.keys())) {
+    if (!activeRootSet.has(key)) state.expandedDirs.delete(key);
+  }
+  for (const key of Array.from(state.gitStatusMap.keys())) {
+    if (!activeRootSet.has(key)) state.gitStatusMap.delete(key);
+  }
+  for (const key of Array.from(state.dirCache.keys())) {
+    const root = key.split('::')[0];
+    if (!activeRootSet.has(root)) state.dirCache.delete(key);
+  }
+  if (state.searchScope && !activeRootSet.has(state.searchScope.rootPath)) {
+    state.searchScope = null;
+    $('search-scope-bar').hidden = true;
+  }
+
   updateHeaderSummary();
 
   await Promise.all([syncConversationContext(), syncAnnotations()]);
@@ -261,6 +401,7 @@ async function syncWorkspaces(forceReload = false) {
     (state.convContext.references?.length || 0) > 0;
 
   if (state.workspaces.length === 0 && !hasConvItems) {
+    $('tree-container').innerHTML = '';
     $('tree-empty').hidden = false;
     $('tree-container').hidden = true;
     return;
@@ -269,7 +410,7 @@ async function syncWorkspaces(forceReload = false) {
   $('tree-empty').hidden = true;
   $('tree-container').hidden = false;
 
-  if (forceReload) {
+  if (forceReload || convChanged) {
     state.dirCache.clear();
   }
 
@@ -507,14 +648,23 @@ function renderTree() {
         : state.gitStatusMap.get(ws.rootPath)?.dirtyCount || 0;
     const dirtyBadge = dirtyCount > 0 ? `<span class="ws-dirty-pill">${dirtyCount}</span>` : '';
 
+    const extraBadge = ws.isExtra ? `<span class="ws-extra-tag">挂载</span>` : '';
+    const removeBtn = ws.isExtra
+      ? `<button class="ws-remove-btn" data-action="remove-extra-root" data-root="${escapeHtml(ws.rootPath)}" data-raw="${escapeHtml(ws.rawInput || '')}" data-name="${escapeHtml(ws.name)}" data-tip="从当前工作区移除挂载目录">${ICONS.close}</button>`
+      : '';
+
     html.push(`<div class="ws-section" data-root="${escapeHtml(ws.rootPath)}">`);
     html.push(
-      `<div class="ws-header" data-root="${escapeHtml(ws.rootPath)}" data-rel="" data-type="root">` +
+      `<div class="ws-header" data-root="${escapeHtml(ws.rootPath)}" data-rel="" data-type="root" data-name="${escapeHtml(ws.name)}">` +
         `<span class="ws-header-left">` +
         `<span class="tree-chevron ${rootExpanded ? 'expanded' : ''}">${ICONS.chevron}</span>` +
         `<span class="ws-name">${escapeHtml(ws.name)}</span>` +
+        `${extraBadge}` +
         `</span>` +
+        `<span class="ws-header-right">` +
         `${dirtyBadge}` +
+        `${removeBtn}` +
+        `</span>` +
         `</div>`
     );
 
@@ -629,6 +779,7 @@ async function runSearch() {
   container.innerHTML = `<div class="search-summary">正在搜索...</div>`;
 
   const payload = {
+    conversationId: state.conversationId,
     query: q,
     scopeRoot: state.searchScope?.rootPath || '',
     scopeRelDir: state.searchScope?.relDir || '',
@@ -2179,18 +2330,63 @@ function setupEvents() {
   $('btn-cancel-path').addEventListener('click', () => {
     $('path-input-bar').hidden = true;
   });
-  $('btn-apply-path').addEventListener('click', () =>
+  const submitExtraPath = () =>
     withActionGuard('add-root', $('btn-apply-path'), async () => {
       const val = $('manual-path-input').value.trim();
       if (!val) return;
-      const list = loadExtraRoots();
-      if (!list.includes(val)) list.push(val);
-      saveExtraRoots(list);
+      const scopeKey =
+        state.extraRootsScopeKey || getExtraRootsScopeKey(state.conversationId, state.workspaceUris);
+      const currentList = loadExtraRoots(scopeKey);
+      const probe = await fetchApi('/api/workspaces', {
+        conversationId: state.conversationId,
+        workspaceUris: state.workspaceUris,
+        extraRoots: [...currentList, val],
+      });
+      if (!probe.ok) {
+        showToast(`添加目录失败: ${probe.error}`);
+        return;
+      }
+      const valNorm = normalizePathComparable(val);
+      const prevRootSet = new Set(state.workspaces.map((w) => w.rootPath));
+      const addedWs = (probe.workspaces || []).find(
+        (w) =>
+          w.isExtra &&
+          (!prevRootSet.has(w.rootPath) ||
+            normalizePathComparable(w.rawInput || '') === valNorm ||
+            normalizePathComparable(w.rootPath) === valNorm)
+      );
+      if (!addedWs) {
+        const alreadyNative = (probe.workspaces || []).find(
+          (w) => !w.isExtra && normalizePathComparable(w.rootPath) === valNorm
+        );
+        if (alreadyNative) {
+          showToast('该目录已在当前工作区中');
+        } else {
+          showToast('目录不存在或无法访问，请检查路径');
+        }
+        return;
+      }
+      const nextList = currentList.filter(
+        (item) => normalizePathComparable(item) !== normalizePathComparable(addedWs.rootPath)
+      );
+      nextList.push(addedWs.rootPath);
+      saveExtraRoots(nextList, scopeKey);
       $('manual-path-input').value = '';
       $('path-input-bar').hidden = true;
       await syncWorkspaces(true);
-    })
-  );
+      showToast(`已挂载目录到当前工作区: ${addedWs.name}`);
+    });
+
+  $('btn-apply-path').addEventListener('click', submitExtraPath);
+  $('manual-path-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitExtraPath();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      $('path-input-bar').hidden = true;
+    }
+  });
 
   $('btn-refresh').addEventListener('click', () =>
     withActionGuard('refresh', $('btn-refresh'), () => syncWorkspaces(true))
@@ -2285,6 +2481,12 @@ function setupEvents() {
       });
       return;
     }
+    const removeBtn = e.target.closest('.ws-remove-btn');
+    if (removeBtn) {
+      e.stopPropagation();
+      removeExtraRoot(removeBtn.dataset.root, removeBtn.dataset.raw || '', removeBtn.dataset.name || '');
+      return;
+    }
     const hdr = e.target.closest('.ws-header');
     if (hdr) {
       toggleDirectory(hdr.dataset.root, '');
@@ -2357,13 +2559,9 @@ function setupEvents() {
           { sep: true },
           {
             id: 'unmount',
-            label: '从侧栏移除挂载目录',
+            label: '从当前工作区移除挂载目录',
             danger: true,
-            action: () => {
-              const list = loadExtraRoots().filter((r) => r !== rootPath);
-              saveExtraRoots(list);
-              syncWorkspaces(true);
-            },
+            action: () => removeExtraRoot(rootPath, ws.rawInput || '', ws.name || ''),
           }
         );
       }
@@ -3202,7 +3400,36 @@ function setupTooltips() {
   window.addEventListener('scroll', hideTip, true);
 }
 
+async function checkWorkspaceChanges() {
+  if (document.visibilityState !== 'visible') return;
+  try {
+    const convId = getCurrentConversationId();
+    const live = await fetchLiveSidecarUris(1000);
+    let uris = null;
+    if (live.ok) {
+      if (live.uris.length > 0 || state.hasLiveSidecarUris) {
+        uris = live.uris;
+      }
+    }
+    if (uris === null && convId !== state.conversationId) {
+      await syncWorkspaces(true);
+      return;
+    }
+    if (uris !== null) {
+      const scopeKey = getExtraRootsScopeKey(convId, uris);
+      const extras = loadExtraRoots(scopeKey);
+      const sig = `${convId}::${uris.map(normalizePathComparable).sort().join('|')}::${extras.join('|')}`;
+      if (sig !== state.lastWorkspaceSig) {
+        state.hasLiveSidecarUris = true;
+        state.liveWorkspaceUris = uris;
+        await syncWorkspaces(true);
+      }
+    }
+  } catch {}
+}
+
 async function init() {
+  migrateLegacyExtraRoots();
   try {
     const savedPref = localStorage.getItem(LAYOUT_PREF_KEY);
     if (savedPref === 'horizontal' || savedPref === 'vertical' || savedPref === 'auto') {
@@ -3234,7 +3461,13 @@ async function init() {
 
   const s = getSidecar();
   if (s && typeof s.onWorkspaceChange === 'function') {
-    s.onWorkspaceChange(() => {
+    s.onWorkspaceChange((nextUris) => {
+      if (Array.isArray(nextUris)) {
+        state.hasLiveSidecarUris = true;
+        state.liveWorkspaceUris = Array.from(
+          new Set(nextUris.filter((u) => typeof u === 'string' && u.trim()))
+        );
+      }
       syncWorkspaces(true);
     });
   }
@@ -3244,9 +3477,10 @@ async function init() {
     if (document.visibilityState === 'visible') syncWorkspaces(false);
   });
 
-  // Live disk sync for active text/markdown preview (no flicker unless file actually changed)
+  // Live workspace change watcher + disk sync for active text/markdown preview
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
+    checkWorkspaceChanges();
     if (state.activeAnnoEditor || state.pendingSelection) return;
     const modal = $('mermaid-modal');
     if (modal && !modal.hidden) return;

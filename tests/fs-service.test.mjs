@@ -55,11 +55,13 @@ test('1. Multi-workspace resolution, empty fallback & path traversal / symlink p
 
     const list = resolveWorkspaces(
       [pathToFileURL(repo1).href, pathToFileURL(repo1).href],
-      [repo2, join(base, 'nonexistent')]
+      [`${repo2}/`, join(base, 'nonexistent')]
     );
     assert.equal(list.length, 2);
     assert.equal(list[0].isExtra, false);
     assert.equal(list[1].isExtra, true);
+    assert.equal(list[1].rawInput, `${repo2}/`);
+    assert.equal(list[1].rootPath.endsWith('/'), false);
 
     assert.throws(() => assertSafePath(repo1, '../outside/secret.txt'), /目录穿越/);
     assert.throws(() => assertSafePath(repo1, '/etc/passwd'), /绝对路径/);

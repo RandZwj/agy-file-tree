@@ -45,23 +45,49 @@ const noCacheResponse = (content, contentType) =>
     },
   });
 
-// Track currently authorized workspace roots, conversation brain roots, and read-only cited files
-let allowedRootsMap = new Map(); // resolved rootPath -> workspace descriptor
+// Track currently authorized workspace roots per conversation, brain roots, and read-only cited files
+const allowedRootsByConv = new Map(); // convKey -> Map<resolved rootPath, workspace descriptor>
+let lastActiveRootsMap = new Map(); // fallback when conversationId is omitted
 const allowedBrainRoots = new Set(); // resolved brain/<conversationId> dirs
 const allowedReadOnlyFiles = new Set(); // exact realpaths of cited/linked files
 
-function requireAllowedRoot(rootPath) {
+function normalizeConvKey(convId) {
+  const s = String(convId || '').trim();
+  return s || 'default';
+}
+
+function getAllowedRootsMap(convId) {
+  const key = normalizeConvKey(convId);
+  if (allowedRootsByConv.has(key)) return allowedRootsByConv.get(key);
+  return lastActiveRootsMap;
+}
+
+function getAllowedRootsList(convId) {
+  return Array.from(getAllowedRootsMap(convId).values());
+}
+
+function findAllowedRoot(resolvedKey, convId) {
+  const scoped = getAllowedRootsMap(convId);
+  if (scoped.has(resolvedKey)) return scoped.get(resolvedKey);
+  if (lastActiveRootsMap.has(resolvedKey)) return lastActiveRootsMap.get(resolvedKey);
+  for (const map of allowedRootsByConv.values()) {
+    if (map.has(resolvedKey)) return map.get(resolvedKey);
+  }
+  return null;
+}
+
+function requireAllowedRoot(rootPath, convId) {
   const key = resolve(String(rootPath || ''));
-  const entry = allowedRootsMap.get(key);
+  const entry = findAllowedRoot(key, convId);
   if (!entry) {
     throw new Error('未授权的工作区根目录，请刷新后重试');
   }
   return entry;
 }
 
-function requireReadableRoot(rootPath, relPath = '') {
+function requireReadableRoot(rootPath, relPath = '', convId = '') {
   const key = resolve(String(rootPath || ''));
-  const ws = allowedRootsMap.get(key);
+  const ws = findAllowedRoot(key, convId);
   if (ws) return { rootPath: ws.rootPath, readOnly: false };
 
   let realKey = key;
@@ -140,6 +166,7 @@ app.api(
 app.api(
   '/api/workspaces',
   wrapApi(async (data) => {
+    const convKey = normalizeConvKey(data.conversationId);
     const workspaceUris = Array.isArray(data.workspaceUris) ? data.workspaceUris : [];
     const extraRoots = Array.isArray(data.extraRoots) ? data.extraRoots : [];
     const workspaces = resolveWorkspaces(workspaceUris, extraRoots);
@@ -147,7 +174,8 @@ app.api(
     for (const ws of workspaces) {
       nextMap.set(resolve(ws.rootPath), ws);
     }
-    allowedRootsMap = nextMap;
+    allowedRootsByConv.set(convKey, nextMap);
+    lastActiveRootsMap = nextMap;
     return { workspaces };
   })
 );
@@ -155,7 +183,7 @@ app.api(
 app.api(
   '/api/tree',
   wrapApi(async (data) => {
-    const ws = requireAllowedRoot(data.rootPath);
+    const ws = requireAllowedRoot(data.rootPath, data.conversationId);
     return listDirectory(ws.rootPath, data.relDir || '', {
       showHidden: Boolean(data.showHidden),
       gitOnly: Boolean(data.gitOnly),
@@ -166,7 +194,7 @@ app.api(
 app.api(
   '/api/git-status',
   wrapApi(async (data) => {
-    const ws = requireAllowedRoot(data.rootPath);
+    const ws = requireAllowedRoot(data.rootPath, data.conversationId);
     const status = await getWorkspaceGitStatus(ws.rootPath, { force: Boolean(data.force) });
     return { status };
   })
@@ -178,8 +206,8 @@ app.api(
 app.api(
   '/api/search-files',
   wrapApi(async (data) => {
-    const roots = Array.from(allowedRootsMap.values());
-    if (data.scopeRoot) requireAllowedRoot(data.scopeRoot);
+    const roots = getAllowedRootsList(data.conversationId);
+    if (data.scopeRoot) requireAllowedRoot(data.scopeRoot, data.conversationId);
     return searchFiles(roots, data.query || '', {
       scopeRoot: data.scopeRoot ? resolve(data.scopeRoot) : '',
       scopeRelDir: data.scopeRelDir || '',
@@ -194,8 +222,8 @@ app.api(
 app.api(
   '/api/search-content',
   wrapApi(async (data) => {
-    const roots = Array.from(allowedRootsMap.values());
-    if (data.scopeRoot) requireAllowedRoot(data.scopeRoot);
+    const roots = getAllowedRootsList(data.conversationId);
+    if (data.scopeRoot) requireAllowedRoot(data.scopeRoot, data.conversationId);
     return searchContent(roots, data.query || '', {
       scopeRoot: data.scopeRoot ? resolve(data.scopeRoot) : '',
       scopeRelDir: data.scopeRelDir || '',
@@ -213,7 +241,7 @@ app.api(
   '/api/conversation-context',
   wrapApi(async (data) => {
     const convId = String(data.conversationId || '');
-    const workspaces = Array.from(allowedRootsMap.values());
+    const workspaces = getAllowedRootsList(convId);
     const { brainRoot, artifacts } = listConversationArtifacts(convId);
     if (brainRoot) {
       allowedBrainRoots.add(brainRoot);
@@ -232,7 +260,7 @@ app.api(
     const convId = String(data.conversationId || '');
     const brainRoot = getConversationBrainDir(convId);
     if (brainRoot) allowedBrainRoots.add(brainRoot);
-    const workspaces = Array.from(allowedRootsMap.values());
+    const workspaces = getAllowedRootsList(convId);
     const target = resolveLinkTarget(data.href || '', {
       currentRootPath: data.currentRootPath || '',
       currentRelPath: data.currentRelPath || '',

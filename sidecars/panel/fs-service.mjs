@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -54,6 +55,8 @@ export function toLocalPath(uriOrPath) {
   if (!uriOrPath || typeof uriOrPath !== 'string') return '';
   const trimmed = uriOrPath.trim();
   if (!trimmed) return '';
+  if (trimmed === '~') return homedir();
+  if (trimmed.startsWith('~/')) return resolve(homedir(), trimmed.slice(2));
   if (trimmed.startsWith('file://')) {
     try {
       return fileURLToPath(trimmed);
@@ -85,6 +88,7 @@ export function resolveWorkspaces(workspaceUris = [], extraRoots = []) {
       id: real,
       name: basename(real) || real,
       rootPath: real,
+      rawInput: String(raw || ''),
       isGitRepo: existsSync(join(real, '.git')),
       isExtra,
     });
