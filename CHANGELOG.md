@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.0
+- **Live Edit-Mode Syntax Highlighting**: Client-side multi-language highlighter overlay (Java, JS/TS, Python, Go, Rust, SQL, Shell, HTML/XML, CSS, YAML, JSON, INI, Diff, Markdown) synchronized with line-number gutter, scroll position, and word-wrap toggle.
+- **In-Page Find & Replace (`Cmd+F`)**: Added replace input bar with case-sensitive and regex toggles, live match count & active-hit scroll, single replace, and replace-all while preserving native undo history.
+- **Selection Occurrence Highlighting**: Automatically highlights matching occurrences of the selected word/token in both edit mode and read-only view (via CSS Custom Highlight API).
+- **IME Composition Guard**: Prevents Chinese/Japanese IME composition `Enter`/`Esc` keystrokes from misfiring panel shortcuts.
+
 ## v1.1.0
 - **Conversation Plans & References Takeover**: Pinned top collapsible section auto-discovers conversation Plans/artifacts (`brain/<id>/*.md`, expanded by default) and cited files/line ranges from `transcript.jsonl` (collapsed by default, independent scroll), intercepting `file://` and relative Markdown links inside the panel.
 - **Plan-Grade Markdown & Offline Mermaid**: GitHub Alert cards, Plan `[NEW]`/`[MODIFY]`/`[DELETE]` badges, clickable File Pills, Diff tinting, responsive ScrollSpy TOC, rendered-view `Cmd+F`, live disk auto-reload, one-click copy-all, scoped `Cmd+A`, and offline Mermaid v11 with zoom/pan lightbox.

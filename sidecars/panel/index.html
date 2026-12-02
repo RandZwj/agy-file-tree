@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>File Tree</title>
-  <link rel="stylesheet" href="/styles.css?v=1.1.7">
+  <link rel="stylesheet" href="/styles.css?v=1.1.9">
   <script src="/preload.js"></script>
 </head>
 <body>
@@ -166,7 +166,7 @@
                 <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
               </svg>
             </button>
-            <button id="btn-find-in-file" class="icon-btn-xs" hidden data-tip="页内查找 (Cmd+F)">
+            <button id="btn-find-in-file" class="icon-btn-xs" hidden data-tip="页内查找 / 替换 (Cmd+F)">
               <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
               </svg>
@@ -186,25 +186,40 @@
           </div>
         </div>
 
-        <!-- In-page Find Bar -->
+        <!-- In-page Find & Replace Bar -->
         <div id="inpage-find-bar" class="inpage-find-bar" hidden>
-          <input type="text" id="inpage-find-input" class="find-input" placeholder="在当前文件中查找..." autocomplete="off" />
-          <span id="inpage-find-count" class="find-count">0/0</span>
-          <button id="btn-find-prev" class="icon-btn-xs" title="上一个 (Shift+Enter)">
-            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m18 15-6-6-6 6"/>
-            </svg>
-          </button>
-          <button id="btn-find-next" class="icon-btn-xs" title="下一个 (Enter)">
-            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="m6 9 6 6 6-6"/>
-            </svg>
-          </button>
-          <button id="btn-find-close" class="icon-btn-xs" title="关闭 (Esc)">
-            <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
-            </svg>
-          </button>
+          <div class="find-row">
+            <button id="btn-toggle-replace" class="icon-btn-xs" hidden title="展开/收起替换 (Ctrl+H / Cmd+Option+F)">
+              <svg class="ico ico-sm replace-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m9 18 6-6-6-6"/>
+              </svg>
+            </button>
+            <input type="text" id="inpage-find-input" class="find-input" placeholder="在当前文件中查找..." autocomplete="off" />
+            <button id="btn-find-case" class="opt-pill" title="区分大小写">Aa</button>
+            <button id="btn-find-regex" class="opt-pill" title="正则表达式">.*</button>
+            <span id="inpage-find-count" class="find-count">0/0</span>
+            <button id="btn-find-prev" class="icon-btn-xs" title="上一个 (Shift+Enter)">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m18 15-6-6-6 6"/>
+              </svg>
+            </button>
+            <button id="btn-find-next" class="icon-btn-xs" title="下一个 (Enter)">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m6 9 6 6 6-6"/>
+              </svg>
+            </button>
+            <button id="btn-find-close" class="icon-btn-xs" title="关闭 (Esc)">
+              <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+              </svg>
+            </button>
+          </div>
+          <div id="inpage-replace-row" class="find-row replace-row" hidden>
+            <span class="replace-spacer" aria-hidden="true"></span>
+            <input type="text" id="inpage-replace-input" class="find-input" placeholder="替换为..." autocomplete="off" />
+            <button id="btn-replace-one" class="btn btn-xs" title="替换当前匹配项 (Enter)">替换</button>
+            <button id="btn-replace-all" class="btn btn-xs" title="替换全部匹配项">全部替换</button>
+          </div>
         </div>
 
         <!-- Line Range Selection Floating Bar -->
@@ -310,6 +325,6 @@
     <div id="floating-tooltip" class="floating-tooltip" hidden></div>
   </div>
 
-  <script src="/app.js?v=1.1.7"></script>
+  <script src="/app.js?v=1.1.9"></script>
 </body>
 </html>

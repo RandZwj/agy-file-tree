@@ -1,7 +1,7 @@
 {
   "name": "agy-file-tree",
   "displayName": "File Tree",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Native-style multi-workspace file explorer for Antigravity: conversation Plans & cited code takeover, Plan-grade Markdown preview with Mermaid & ScrollSpy TOC, inline selection/block/code-line annotations with one-click submit to Agent, split-pane browsing, and ripgrep search.",
   "logo": "assets/logo.svg",
   "author": {

@@ -10,7 +10,7 @@ Native-style **Sidecar UI plugin** for **Google Antigravity**: multi-workspace f
 - **Plan-Grade Markdown & Mermaid**：GFM tables, GitHub Alerts, `[NEW]`/`[MODIFY]`/`[DELETE]` badges, clickable File Pills, ScrollSpy TOC, rendered `Cmd+F`, live disk reload, copy-all, scoped `Cmd+A`, and offline Mermaid zoom/pan lightbox.
 - **Unified Inline Annotations**：Markdown selection/block annotations + Code line-range annotations, locally persisted with summary drawer and one-click submit to Agent.
 - **Multi-Workspace Tree & Search**：Multi-repo tree with Git status badges, scoped manual mounts with one-click unmount, `Files` fuzzy/exact search, and `Text` `ripgrep` search.
-- **Lightweight Editor & Safe Ops**：Inline edit with `Cmd+S` save and `mtimeMs` conflict guard, create/rename/Trash, reveal in Finder, and open in external IDE.
+- **Lightweight Editor & Safe Ops**：Live syntax-highlighted inline editing, in-page Find & Replace (`Cmd+F`, regex/case, undo-preserving), selection occurrence highlighting, `Cmd+S` save with `mtimeMs` conflict guard, create/rename/Trash, reveal in Finder, and open in external IDE.
 
 ## Shortcuts / 快捷键
 
@@ -18,7 +18,7 @@ Native-style **Sidecar UI plugin** for **Google Antigravity**: multi-workspace f
 | :--- | :--- |
 | `Cmd+P` / `Cmd+Shift+F` | Search files / text |
 | `Cmd+B` / `Cmd+W` | Toggle tree / close tab |
-| `Cmd+S` / `Cmd+F` / `Cmd+A` | Save / find in file / scoped select all |
+| `Cmd+S` / `Cmd+F` / `Cmd+A` | Save / find & replace in file / scoped select all |
 | `Esc` | Close modals / lightbox / menus |
 
 ## Requirements & Installation
