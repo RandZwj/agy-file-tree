@@ -127,22 +127,33 @@ const KEYWORDS = {
 };
 
 function wrapToken(cls, text) {
-  return `<span class="tok-${cls}">${escapeHtml(text)}</span>`;
+  if (!text.includes('\n')) {
+    return `<span class="tok-${cls}">${escapeHtml(text)}</span>`;
+  }
+  // 按行独立包裹 <span>，避免调用方 .split('\n') 渲染逐行 DOM 时截断跨行 token 标签
+  return text
+    .split('\n')
+    .map((line) => {
+      const hasCr = line.endsWith('\r');
+      const content = hasCr ? line.slice(0, -1) : line;
+      const suffix = hasCr ? '\r' : '';
+      return content ? `<span class="tok-${cls}">${escapeHtml(content)}</span>${suffix}` : suffix;
+    })
+    .join('\n');
 }
 
 function highlightXml(code) {
-  const tokenRe = /(<!--[\s\S]*?-->)|(<![\s\S]*?>)|(<\/?[A-Za-z_][\w:.-]*)|(\/?>)|(\s+[A-Za-z_:][\w:.-]*)(?=\s*=)|("[^"]*"|'[^']*')/g;
+  const tokenRe = /(<!--(?:[\s\S]*?-->|[\s\S]*$))|(<!\[CDATA\[[\s\S]*?\]\]>)|(<![\s\S]*?>)|(<\/?[A-Za-z_][\w:.-]*)|(\/?>)|(\s+[A-Za-z_:][\w:.-]*)(?=\s*=)|("[^"]*"|'[^']*')/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = tokenRe.exec(code)) !== null) {
     if (m.index > last) out += escapeHtml(code.slice(last, m.index));
     if (m[1]) out += wrapToken('comment', m[1]);
-    else if (m[2]) out += wrapToken('meta', m[2]);
-    else if (m[3]) out += wrapToken('tag', m[3]);
-    else if (m[4]) out += wrapToken('tag', m[4]);
-    else if (m[5]) out += wrapToken('attr', m[5]);
-    else if (m[6]) out += wrapToken('string', m[6]);
+    else if (m[2] || m[3]) out += wrapToken('meta', m[2] || m[3]);
+    else if (m[4] || m[5]) out += wrapToken('tag', m[4] || m[5]);
+    else if (m[6]) out += wrapToken('attr', m[6]);
+    else if (m[7]) out += wrapToken('string', m[7]);
     last = tokenRe.lastIndex;
   }
   if (last < code.length) out += escapeHtml(code.slice(last));
@@ -237,8 +248,8 @@ function highlightCStyle(code, lang) {
     lang === 'python' || lang === 'bash'
       ? `(#[^\\n]*)`
       : lang === 'sql'
-      ? `(--[^\\n]*|/\\*[\\s\\S]*?\\*/)`
-      : `(//[^\\n]*|/\\*[\\s\\S]*?\\*/)`;
+      ? `(--[^\\n]*|/\\*(?:[\\s\\S]*?\\*/|[\\s\\S]*$))`
+      : `(//[^\\n]*|/\\*(?:[\\s\\S]*?\\*/|[\\s\\S]*$))`;
   const stringPart =
     lang === 'python'
       ? `("""[\\s\\S]*?"""|'''[\\s\\S]*?'''|"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')`

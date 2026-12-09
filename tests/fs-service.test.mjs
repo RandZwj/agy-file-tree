@@ -305,3 +305,90 @@ test('7. GFM Markdown renderer & syntax highlighter', () => {
   assert.ok(sqlHtml.includes('tok-keyword'));
   assert.ok(sqlHtml.includes('tok-number'));
 });
+
+test('8. Multiline XML & block comment highlighting stays balanced per line', () => {
+  const xml = [
+    '<project>',
+    '  <!-- single line note -->',
+    '  <!-- first comment line',
+    '       second comment line with <tag> & "quote"',
+    '',
+    '       closing comment line -->',
+    '  <item id="1"><!-- inline start',
+    '       inline end --><value>ok</value>',
+    '  <!-- a --><x/><!-- b -->',
+    '  <![CDATA[if (a > b) return true;]]>',
+    '</project>',
+  ].join('\n');
+
+  const lines = highlightCode(xml, 'xml').split('\n');
+  assert.equal(lines.length, 11);
+
+  // Every line must have balanced <span> / </span> tags
+  for (const [idx, line] of lines.entries()) {
+    const opens = (line.match(/<span\b/g) || []).length;
+    const closes = (line.match(/<\/span>/g) || []).length;
+    assert.equal(opens, closes, `Line ${idx + 1} has unbalanced spans: ${line}`);
+  }
+
+  // Single-line comment
+  assert.equal(lines[1], '  <span class="tok-comment">&lt;!-- single line note --&gt;</span>');
+
+  // Multiline comment: opening, middle (with escaped HTML), empty, and closing lines
+  assert.equal(lines[2], '  <span class="tok-comment">&lt;!-- first comment line</span>');
+  assert.equal(
+    lines[3],
+    '<span class="tok-comment">       second comment line with &lt;tag&gt; &amp; &quot;quote&quot;</span>'
+  );
+  assert.equal(lines[4], '');
+  assert.equal(lines[5], '<span class="tok-comment">       closing comment line --&gt;</span>');
+
+  // Code before <!-- and code after --> on the same line
+  assert.ok(lines[6].includes('<span class="tok-tag">&lt;item</span>'));
+  assert.ok(lines[6].endsWith('<span class="tok-comment">&lt;!-- inline start</span>'));
+  assert.ok(lines[7].startsWith('<span class="tok-comment">       inline end --&gt;</span>'));
+  assert.ok(lines[7].includes('<span class="tok-tag">&lt;value</span>'));
+
+  // Multiple comments on one line
+  assert.equal(
+    lines[8],
+    '  <span class="tok-comment">&lt;!-- a --&gt;</span><span class="tok-tag">&lt;x</span><span class="tok-tag">/&gt;</span><span class="tok-comment">&lt;!-- b --&gt;</span>'
+  );
+
+  // CDATA with '>' inside stays meta
+  assert.equal(
+    lines[9],
+    '  <span class="tok-meta">&lt;![CDATA[if (a &gt; b) return true;]]&gt;</span>'
+  );
+
+  // Unclosed comment (e.g. truncated preview or typing in edit mode) stays comment instead of meta
+  const unclosedLines = highlightCode('<!-- unclosed\n  <tag>text</tag>', 'xml').split('\n');
+  assert.equal(unclosedLines[0], '<span class="tok-comment">&lt;!-- unclosed</span>');
+  assert.equal(unclosedLines[1], '<span class="tok-comment">  &lt;tag&gt;text&lt;/tag&gt;</span>');
+
+  // CRLF multiline comment keeps \r outside the closing </span>
+  const crlfLines = highlightCode('<!-- crlf line 1\r\n  crlf line 2 -->', 'xml').split('\n');
+  assert.equal(crlfLines[0], '<span class="tok-comment">&lt;!-- crlf line 1</span>\r');
+  assert.equal(crlfLines[1], '<span class="tok-comment">  crlf line 2 --&gt;</span>');
+
+  // Java multiline block comment also stays balanced per line
+  const javaLines = highlightCode('/* doc line 1\n * doc line 2\n */\nint x = 1;', 'java').split('\n');
+  assert.equal(javaLines[0], '<span class="tok-comment">/* doc line 1</span>');
+  assert.equal(javaLines[1], '<span class="tok-comment"> * doc line 2</span>');
+  assert.equal(javaLines[2], '<span class="tok-comment"> */</span>');
+  assert.ok(javaLines[3].includes('<span class="tok-keyword">int</span>'));
+
+  // Integration check through readFilePreview
+  const base = makeTmpDir();
+  try {
+    const repo = join(base, 'xml-comment');
+    mkdirSync(repo);
+    writeFileSync(join(repo, 'pom.xml'), xml);
+    const preview = readFilePreview(repo, 'pom.xml');
+    assert.equal(preview.language, 'xml');
+    assert.equal(preview.highlightedLines[2], '  <span class="tok-comment">&lt;!-- first comment line</span>');
+    assert.equal(preview.highlightedLines[5], '<span class="tok-comment">       closing comment line --&gt;</span>');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});

@@ -84,7 +84,18 @@ const HL_KEYWORDS = {
 };
 
 function wrapTok(cls, text) {
-  return `<span class="tok-${cls}">${escapeHtml(text)}</span>`;
+  if (!text.includes('\n')) {
+    return `<span class="tok-${cls}">${escapeHtml(text)}</span>`;
+  }
+  return text
+    .split('\n')
+    .map((line) => {
+      const hasCr = line.endsWith('\r');
+      const content = hasCr ? line.slice(0, -1) : line;
+      const suffix = hasCr ? '\r' : '';
+      return content ? `<span class="tok-${cls}">${escapeHtml(content)}</span>${suffix}` : suffix;
+    })
+    .join('\n');
 }
 
 function highlightYamlValue(rest) {
@@ -141,17 +152,17 @@ function highlightYamlClient(code) {
 }
 
 function highlightXmlClient(code) {
-  const tokenRe = /(<!--[\s\S]*?-->)|(<![\s\S]*?>)|(<\/?[A-Za-z_][\w:.-]*)|(\/?>)|(\s+[A-Za-z_:][\w:.-]*)(?=\s*=)|("[^"]*"|'[^']*')/g;
+  const tokenRe = /(<!--(?:[\s\S]*?-->|[\s\S]*$))|(<!\[CDATA\[[\s\S]*?\]\]>)|(<![\s\S]*?>)|(<\/?[A-Za-z_][\w:.-]*)|(\/?>)|(\s+[A-Za-z_:][\w:.-]*)(?=\s*=)|("[^"]*"|'[^']*')/g;
   let out = '';
   let last = 0;
   let m;
   while ((m = tokenRe.exec(code)) !== null) {
     if (m.index > last) out += escapeHtml(code.slice(last, m.index));
     if (m[1]) out += wrapTok('comment', m[1]);
-    else if (m[2]) out += wrapTok('meta', m[2]);
-    else if (m[3] || m[4]) out += wrapTok('tag', m[3] || m[4]);
-    else if (m[5]) out += wrapTok('attr', m[5]);
-    else if (m[6]) out += wrapTok('string', m[6]);
+    else if (m[2] || m[3]) out += wrapTok('meta', m[2] || m[3]);
+    else if (m[4] || m[5]) out += wrapTok('tag', m[4] || m[5]);
+    else if (m[6]) out += wrapTok('attr', m[6]);
+    else if (m[7]) out += wrapTok('string', m[7]);
     last = tokenRe.lastIndex;
   }
   if (last < code.length) out += escapeHtml(code.slice(last));
@@ -159,7 +170,7 @@ function highlightXmlClient(code) {
 }
 
 function highlightJsonClient(code) {
-  const tokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*")(\s*:)?|(\btrue\b|\bfalse\b|\bnull\b)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  const tokenRe = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|\/\*[\s\S]*$)|("(?:\\.|[^"\\])*")(\s*:)?|(\btrue\b|\bfalse\b|\bnull\b)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
   let out = '';
   let last = 0;
   let m;
@@ -233,8 +244,8 @@ function highlightCStyleClient(code, lang) {
     lang === 'python' || lang === 'bash'
       ? `(#[^\\n]*)`
       : lang === 'sql'
-      ? `(--[^\\n]*|/\\*[\\s\\S]*?\\*/)`
-      : `(//[^\\n]*|/\\*[\\s\\S]*?\\*/)`;
+      ? `(--[^\\n]*|/\\*(?:[\\s\\S]*?\\*/|[\\s\\S]*$))`
+      : `(//[^\\n]*|/\\*(?:[\\s\\S]*?\\*/|[\\s\\S]*$))`;
   const stringPart =
     lang === 'python'
       ? `("""[\\s\\S]*?"""|'''[\\s\\S]*?'''|"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')`
@@ -1504,6 +1515,7 @@ async function renderMermaidDiagrams(container) {
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
+      suppressErrorRendering: true,
       theme: isLight ? 'default' : 'dark',
       fontFamily: 'inherit',
     });
@@ -1512,8 +1524,12 @@ async function renderMermaidDiagrams(container) {
       const src = node.getAttribute('data-mermaid-source') || '';
       if (!src.trim()) continue;
       const uid = `mmd-svg-${mermaidRenderSeq++}`;
+      // 使用脱离文档流的隐藏沙箱容器渲染，防止 Mermaid 语法报错时向 body 底部泄漏错误 SVG 撑破布局
+      const sandbox = document.createElement('div');
+      sandbox.style.cssText = 'position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;overflow:hidden;';
+      document.body.appendChild(sandbox);
       try {
-        const res = await mermaid.render(uid, src);
+        const res = await mermaid.render(uid, src, sandbox);
         if (!node.isConnected) continue;
         node.innerHTML = res.svg || '';
         const block = node.closest('.md-mermaid-block');
@@ -1532,6 +1548,11 @@ async function renderMermaidDiagrams(container) {
         node.innerHTML = `<div class="md-mermaid-error">Mermaid 渲染失败：${escapeHtml(err?.message || '语法错误')}（已切换展示源码）</div>`;
         const srcPre = container.querySelector(`.md-mermaid-source[data-mermaid-src-for="${node.id}"]`);
         if (srcPre) srcPre.hidden = false;
+      } finally {
+        sandbox.remove();
+        document.getElementById(uid)?.remove();
+        document.getElementById(`d${uid}`)?.remove();
+        document.getElementById(`i${uid}`)?.remove();
       }
     }
   } catch (err) {

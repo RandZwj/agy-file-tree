@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.2.1
+- **Multiline Syntax Highlighting Fix**: Wrap multiline tokens (XML/HTML `<!-- ... -->` comments, `/* ... */` block comments, CDATA, and multiline strings) per line so line-based code rendering keeps balanced `<span>` styling across every line; also keep unclosed `<!--` / `/*` comments highlighted as comments instead of meta tags.
+- **Mermaid Error Isolation & Viewport Lock**: Enable `suppressErrorRendering: true`, render Mermaid diagrams inside a fixed offscreen sandbox with guaranteed DOM cleanup, and lock `html, body` with `overflow: clip` so syntax errors never leak bomb SVGs to the page bottom or shift the header/search bar out of view on `scrollIntoView`.
+
 ## v1.2.0
 - **Live Edit-Mode Syntax Highlighting**: Client-side multi-language highlighter overlay (Java, JS/TS, Python, Go, Rust, SQL, Shell, HTML/XML, CSS, YAML, JSON, INI, Diff, Markdown) synchronized with line-number gutter, scroll position, and word-wrap toggle.
 - **In-Page Find & Replace (`Cmd+F`)**: Added replace input bar with case-sensitive and regex toggles, live match count & active-hit scroll, single replace, and replace-all while preserving native undo history.

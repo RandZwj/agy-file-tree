@@ -58,14 +58,20 @@
 ::-webkit-scrollbar-corner { background: transparent; }
 [hidden] { display: none !important; }
 
+html,
+body {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  overflow: clip;
+}
+
 body {
   font-family: var(--font-sans);
   background: var(--bg-primary);
   color: var(--text-primary);
   font-size: 12.5px;
   line-height: 1.4;
-  height: 100vh;
-  overflow: hidden;
 }
 
 /* Keep UI chrome out of text selection & Cmd+A */
@@ -101,7 +107,9 @@ body {
 .app-layout {
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
   position: relative;
 }
 
