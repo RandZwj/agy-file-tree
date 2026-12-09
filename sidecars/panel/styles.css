@@ -643,7 +643,14 @@ body {
   background: var(--amber);
   flex-shrink: 0;
 }
-.tab-close {
+.tab-item.pinned {
+  color: var(--text-primary);
+}
+.tab-item.pinned.pinned-last {
+  border-right: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border-color));
+}
+.tab-close,
+.tab-pin-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -654,8 +661,16 @@ body {
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
+  flex-shrink: 0;
 }
 .tab-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+.tab-pin-btn {
+  color: var(--accent);
+}
+.tab-pin-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
 
 /* Viewer Header & Bars */
 .viewer-header {
@@ -1771,6 +1786,13 @@ mark.anno-quote-hl {
 .ctx-item:hover { background: var(--bg-selected); }
 .ctx-item.danger { color: var(--red); }
 .ctx-item.danger:hover { background: rgba(248, 113, 113, 0.16); }
+.ctx-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.ctx-item:disabled:hover {
+  background: transparent;
+}
 .ctx-sep { height: 1px; background: var(--border-color); margin: 4px 2px; }
 
 /* Modals & Toast */

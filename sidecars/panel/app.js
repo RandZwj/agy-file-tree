@@ -420,6 +420,7 @@ const ICONS = {
   markdown: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><path d="M8 15v-4l2 2 2-2v4"/><path d="M16 11v4"/><path d="m14.5 13.5 1.5 1.5 1.5-1.5"/></svg>`,
   image: `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>`,
   close: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+  pin: `<svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
 };
 
 const LEGACY_EXTRA_ROOTS_KEY = 'file-tree:extra-roots:v1';
@@ -1295,9 +1296,9 @@ async function openFileTab(rootPath, relPath, options = {}) {
 
   if (!tab) {
     if (state.tabs.length >= MAX_TABS) {
-      const victim = state.tabs.find((t) => !t.dirty && t.key !== state.activeTabKey);
+      const victim = state.tabs.find((t) => !t.pinned && !t.dirty && t.key !== state.activeTabKey);
       if (!victim) {
-        showToast(`最多同时打开 ${MAX_TABS} 个未修改标签页，请先关闭部分标签`);
+        showToast(`最多同时打开 ${MAX_TABS} 个标签页，请先取消固定或关闭部分标签`);
         return;
       }
       state.tabs = state.tabs.filter((t) => t.key !== victim.key);
@@ -1309,6 +1310,7 @@ async function openFileTab(rootPath, relPath, options = {}) {
       rootName: rootName || ws?.name || rootPath.split('/').pop(),
       relPath,
       name: relPath.split('/').pop(),
+      pinned: false,
       file: null,
       loading: true,
       editing: false,
@@ -1433,24 +1435,50 @@ async function reloadTabFromDisk(tab, { notify = false } = {}) {
   }
 }
 
+function toggleTabPin(key) {
+  const idx = state.tabs.findIndex((t) => t.key === key);
+  if (idx < 0) return;
+  const [tab] = state.tabs.splice(idx, 1);
+  tab.pinned = !tab.pinned;
+
+  // 固定标签页始终排在最左侧区域；取消固定时移到未固定区域开头
+  let insertIdx = 0;
+  while (insertIdx < state.tabs.length && state.tabs[insertIdx].pinned) {
+    insertIdx += 1;
+  }
+  state.tabs.splice(insertIdx, 0, tab);
+  renderTabs();
+
+  const el = $('tab-bar')?.querySelector(`.tab-item[data-key="${CSS.escape(tab.key)}"]`);
+  el?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+
 function renderTabs() {
   const bar = $('tab-bar');
   const nameCounts = new Map();
-  for (const t of state.tabs) {
+  let lastPinnedIdx = -1;
+  state.tabs.forEach((t, i) => {
     nameCounts.set(t.name, (nameCounts.get(t.name) || 0) + 1);
-  }
+    if (t.pinned) lastPinnedIdx = i;
+  });
+  const hasUnpinned = lastPinnedIdx >= 0 && lastPinnedIdx < state.tabs.length - 1;
 
   bar.innerHTML = state.tabs
-    .map((t) => {
+    .map((t, i) => {
       const activeCls = t.key === state.activeTabKey ? ' active' : '';
+      const pinnedCls = t.pinned ? ' pinned' : '';
+      const pinnedLastCls = hasUnpinned && i === lastPinnedIdx ? ' pinned-last' : '';
       const parentName = t.relPath.includes('/') ? t.relPath.split('/').slice(-2, -1)[0] : '';
       const title = nameCounts.get(t.name) > 1 && parentName ? `${t.name} (${parentName})` : t.name;
+      const rightAction = t.pinned
+        ? `<button class="tab-pin-btn" data-unpin-key="${escapeHtml(t.key)}" title="已固定，点击取消固定">${ICONS.pin}</button>`
+        : `<button class="tab-close" data-close-key="${escapeHtml(t.key)}" title="关闭">${ICONS.close}</button>`;
       return `
-      <div class="tab-item${activeCls}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.rootName + '/' + t.relPath)}">
+      <div class="tab-item${activeCls}${pinnedCls}${pinnedLastCls}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.rootName + '/' + t.relPath)}${t.pinned ? ' (已固定)' : ''}">
         <span class="tree-ico">${getFileIconSvg(t.name, 'file')}</span>
         <span class="tab-title">${escapeHtml(title)}</span>
         ${t.dirty ? '<span class="tab-dirty-dot" title="未保存修改"></span>' : ''}
-        <button class="tab-close" data-close-key="${escapeHtml(t.key)}" title="关闭">${ICONS.close}</button>
+        ${rightAction}
       </div>`;
     })
     .join('');
@@ -3050,7 +3078,9 @@ function showContextMenu(x, y, items) {
   menu.innerHTML = items
     .map((it) => {
       if (it.sep) return `<div class="ctx-sep"></div>`;
-      return `<button class="ctx-item${it.danger ? ' danger' : ''}" data-ctx-id="${it.id}">${escapeHtml(it.label)}</button>`;
+      const cls = `ctx-item${it.danger ? ' danger' : ''}`;
+      const dis = it.disabled ? ' disabled' : '';
+      return `<button class="${cls}" data-ctx-id="${it.id}"${dis}>${escapeHtml(it.label)}</button>`;
     })
     .join('');
 
@@ -3063,7 +3093,7 @@ function showContextMenu(x, y, items) {
 
   menu.onclick = (e) => {
     const btn = e.target.closest('[data-ctx-id]');
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const item = items.find((i) => i.id === btn.dataset.ctxId);
     hideContextMenu();
     item?.action?.();
@@ -3601,6 +3631,12 @@ function setupEvents() {
 
   // Tab bar click / middle click / context menu
   $('tab-bar').addEventListener('click', (e) => {
+    const unpinBtn = e.target.closest('[data-unpin-key]');
+    if (unpinBtn) {
+      e.stopPropagation();
+      toggleTabPin(unpinBtn.dataset.unpinKey);
+      return;
+    }
     const closeBtn = e.target.closest('[data-close-key]');
     if (closeBtn) {
       e.stopPropagation();
@@ -3621,7 +3657,13 @@ function setupEvents() {
   $('tab-bar').addEventListener('auxclick', (e) => {
     if (e.button !== 1) return;
     const tabEl = e.target.closest('.tab-item');
-    if (tabEl) closeTab(tabEl.dataset.key);
+    if (!tabEl) return;
+    const tab = state.tabs.find((t) => t.key === tabEl.dataset.key);
+    if (tab?.pinned) {
+      showToast('该标签页已固定，请先取消固定');
+      return;
+    }
+    closeTab(tabEl.dataset.key);
   });
   $('tab-bar').addEventListener('contextmenu', (e) => {
     const tabEl = e.target.closest('.tab-item');
@@ -3629,31 +3671,45 @@ function setupEvents() {
     e.preventDefault();
     const key = tabEl.dataset.key;
     const idx = state.tabs.findIndex((t) => t.key === key);
+    const tab = state.tabs[idx];
+    if (!tab) return;
+
+    const hasPinned = state.tabs.some((t) => t.pinned);
+    const otherClosable = state.tabs.filter((t) => t.key !== key && !t.pinned).map((t) => t.key);
+    const rightClosable = state.tabs.slice(idx + 1).filter((t) => !t.pinned).map((t) => t.key);
+    const allClosable = state.tabs.filter((t) => !t.pinned).map((t) => t.key);
+
     showContextMenu(e.clientX, e.clientY, [
+      {
+        id: 'c-pin',
+        label: tab.pinned ? '取消固定标签页' : '固定标签页',
+        action: () => toggleTabPin(key),
+      },
+      { sep: true },
       { id: 'c-cur', label: '关闭标签页', action: () => closeTab(key) },
       {
         id: 'c-oth',
         label: '关闭其他标签页',
+        disabled: otherClosable.length === 0,
         action: async () => {
-          const targets = state.tabs.filter((t) => t.key !== key).map((t) => t.key);
-          for (const k of targets) await closeTab(k);
+          for (const k of otherClosable) await closeTab(k);
         },
       },
       {
         id: 'c-right',
         label: '关闭右侧标签页',
+        disabled: rightClosable.length === 0,
         action: async () => {
-          const targets = state.tabs.slice(idx + 1).map((t) => t.key);
-          for (const k of targets) await closeTab(k);
+          for (const k of rightClosable) await closeTab(k);
         },
       },
       {
         id: 'c-all',
-        label: '关闭全部标签页',
+        label: hasPinned ? '关闭全部未固定标签页' : '关闭全部标签页',
         danger: true,
+        disabled: allClosable.length === 0,
         action: async () => {
-          const targets = state.tabs.map((t) => t.key);
-          for (const k of targets) await closeTab(k);
+          for (const k of allClosable) await closeTab(k);
         },
       },
     ]);
@@ -4241,7 +4297,11 @@ function setupEvents() {
       const tab = getActiveTab();
       if (tab) {
         e.preventDefault();
-        closeTab(tab.key);
+        if (tab.pinned) {
+          showToast('当前标签页已固定，右键或点击图钉可取消固定');
+        } else {
+          closeTab(tab.key);
+        }
       }
     } else if ((meta && e.altKey && e.key.toLowerCase() === 'f') || (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'h')) {
       const tab = getActiveTab();

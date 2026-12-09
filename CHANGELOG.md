@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.2.3
+- **Tab Pinning & Close Protection**: Added right-click "Pin / Unpin Tab" in the preview tab bar; pinned tabs stay grouped on the left with a visual divider and a clickable pin icon, and are protected from `MAX_TABS` auto-eviction, middle-click / `Cmd+W` accidental closes, and batch close actions ("Close Others", "Close to the Right", "Close All Unpinned"), with disabled states for empty batch targets.
+
 ## v1.2.2
 - **Cross-Plugin Open & Locate Handoff**: Added `POST /api/consume-open-request` and one-shot local handoff consumption so `agy-git-tree` (or other compatible plugins) can send a working-tree file to File Tree, automatically opening the file, revealing and highlighting it in the sidebar tree, isolating requests by `conversationId`, mapping nested sub-repo files into parent workspaces, and falling back to read-only virtual preview for external repos/worktrees.
 
