@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -446,5 +446,123 @@ export function resolveLinkTarget(
   return {
     kind: 'out_of_scope',
     error: '目标文件超出当前已授权工作区范围',
+  };
+}
+
+export function getOpenRequestPath() {
+  const base = resolve(
+    process.env.FILE_TREE_DATA_DIR ||
+      join(homedir(), '.gemini', 'antigravity', 'sidecar_data', 'file-tree')
+  );
+  return join(base, 'open-request.json');
+}
+
+/**
+ * Consume a one-shot cross-plugin open request (e.g. sent from Git Tree) for the matching conversation.
+ */
+export function consumePendingOpenRequest(conversationId, options = {}) {
+  const { workspaces = [], brainRoot = null, maxAgeMs = 5 * 60 * 1000 } = options;
+  const reqPath = getOpenRequestPath();
+  if (!existsSync(reqPath)) return null;
+
+  let req;
+  try {
+    req = JSON.parse(readFileSync(reqPath, 'utf8'));
+  } catch {
+    try {
+      unlinkSync(reqPath);
+    } catch {}
+    return null;
+  }
+
+  if (!req || typeof req !== 'object') {
+    try {
+      unlinkSync(reqPath);
+    } catch {}
+    return null;
+  }
+
+  const createdAt = Number(req.createdAt || 0);
+  if (createdAt > 0 && Date.now() - createdAt > maxAgeMs) {
+    try {
+      unlinkSync(reqPath);
+    } catch {}
+    return null;
+  }
+
+  const reqConv = sanitizeConversationId(req.conversationId);
+  const curConv = sanitizeConversationId(conversationId);
+  if (reqConv && curConv && reqConv !== curConv) {
+    return null;
+  }
+
+  try {
+    unlinkSync(reqPath);
+  } catch {}
+
+  const candidateAbs = req.absPath
+    ? resolve(String(req.absPath))
+    : req.repoRoot && req.relPath
+      ? resolve(String(req.repoRoot), String(req.relPath))
+      : '';
+  if (!candidateAbs || !existsSync(candidateAbs)) {
+    return {
+      kind: 'not_found',
+      id: String(req.id || ''),
+      source: String(req.source || 'external'),
+      error: '目标文件已不存在，无法打开',
+    };
+  }
+
+  let realTarget;
+  try {
+    realTarget = realpathSync(candidateAbs);
+    if (!statSync(realTarget).isFile()) {
+      return {
+        kind: 'not_file',
+        id: String(req.id || ''),
+        source: String(req.source || 'external'),
+        error: '目标路径不是可预览的文件',
+      };
+    }
+  } catch (err) {
+    return {
+      kind: 'not_found',
+      id: String(req.id || ''),
+      source: String(req.source || 'external'),
+      error: String(err?.message || err),
+    };
+  }
+
+  const located = locateInAuthorizedRoots(realTarget, workspaces, brainRoot);
+  if (located) {
+    return {
+      kind: 'file',
+      id: String(req.id || ''),
+      source: String(req.source || 'external'),
+      rootPath: located.rootPath,
+      rootName: located.rootName,
+      relPath: located.relPath,
+      realPath: realTarget,
+      isBrain: located.isBrain,
+      readOnly: located.isBrain,
+      virtualRoot: false,
+      locateInTree: req.locateInTree !== false,
+    };
+  }
+
+  const parentDir = dirname(realTarget);
+  return {
+    kind: 'file',
+    id: String(req.id || ''),
+    source: String(req.source || 'external'),
+    rootPath: parentDir,
+    rootName: basename(parentDir) || parentDir,
+    relPath: basename(realTarget),
+    realPath: realTarget,
+    isBrain: false,
+    readOnly: true,
+    virtualRoot: true,
+    locateInTree: false,
   };
 }

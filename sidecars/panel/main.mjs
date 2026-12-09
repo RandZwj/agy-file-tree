@@ -9,6 +9,7 @@ import {
   upsertAnnotation,
 } from './annotation-service.mjs';
 import {
+  consumePendingOpenRequest,
   extractConversationReferences,
   getConversationBrainDir,
   listConversationArtifacts,
@@ -272,6 +273,21 @@ app.api(
       allowedReadOnlyFiles.add(target.realPath);
     }
     return { target };
+  })
+);
+
+app.api(
+  '/api/consume-open-request',
+  wrapApi(async (data) => {
+    const convId = String(data.conversationId || '');
+    const brainRoot = getConversationBrainDir(convId);
+    if (brainRoot) allowedBrainRoots.add(brainRoot);
+    const workspaces = getAllowedRootsList(convId);
+    const request = consumePendingOpenRequest(convId, { workspaces, brainRoot });
+    if (request && request.kind === 'file' && request.realPath && request.virtualRoot) {
+      allowedReadOnlyFiles.add(request.realPath);
+    }
+    return { request };
   })
 );
 

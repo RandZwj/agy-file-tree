@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
+  consumePendingOpenRequest,
   extractConversationReferences,
+  getOpenRequestPath,
   listConversationArtifacts,
   parseFileHref,
   resolveLinkTarget,
@@ -253,4 +255,90 @@ test('3. markdown-renderer: block line numbers, Plan badges, Alerts, File Pills,
   assert.ok(html.includes('md-diff-add'));
   assert.ok(html.includes('md-diff-del'));
   assert.ok(html.includes('<details class="md-details">'));
+});
+
+test('4. context-service: consumePendingOpenRequest handles sub-repos, conv isolation, virtual fallback & expiry', () => {
+  const base = makeTmpDir('file-tree-handoff-');
+  const dataDir = join(base, 'data');
+  const monoRoot = join(base, 'monorepo');
+  const subRepo = join(monoRoot, 'service-a');
+  const outsideRepo = join(base, 'external-repo');
+  mkdirSync(join(subRepo, 'src'), { recursive: true });
+  mkdirSync(outsideRepo, { recursive: true });
+  const nestedFile = join(subRepo, 'src', 'Main.java');
+  const outsideFile = join(outsideRepo, 'notes.md');
+  writeFileSync(nestedFile, 'class Main {}\n', 'utf8');
+  writeFileSync(outsideFile, '# External\n', 'utf8');
+
+  process.env.FILE_TREE_DATA_DIR = dataDir;
+  try {
+    const workspaces = resolveWorkspaces([pathToFileURL(monoRoot).href], []);
+    const reqPath = getOpenRequestPath();
+    mkdirSync(dataDir, { recursive: true });
+
+    // 1) Conversation mismatch must NOT consume another conversation's request
+    writeFileSync(
+      reqPath,
+      JSON.stringify({
+        id: 'req-1',
+        createdAt: Date.now(),
+        source: 'git-tree',
+        conversationId: 'conv-alpha',
+        repoRoot: subRepo,
+        relPath: 'src/Main.java',
+        absPath: nestedFile,
+        locateInTree: true,
+      }),
+      'utf8'
+    );
+    assert.equal(consumePendingOpenRequest('conv-beta', { workspaces }), null);
+    assert.equal(existsSync(reqPath), true);
+
+    // 2) Matching conversation consumes once and maps sub-repo file to parent workspace root
+    const matched = consumePendingOpenRequest('conv-alpha', { workspaces });
+    assert.equal(matched?.kind, 'file');
+    assert.equal(matched?.relPath, 'service-a/src/Main.java');
+    assert.equal(matched?.virtualRoot, false);
+    assert.equal(matched?.locateInTree, true);
+    assert.equal(existsSync(reqPath), false);
+    assert.equal(consumePendingOpenRequest('conv-alpha', { workspaces }), null);
+
+    // 3) External repo outside mounted workspaces falls back to virtualRoot read-only preview
+    writeFileSync(
+      reqPath,
+      JSON.stringify({
+        id: 'req-2',
+        createdAt: Date.now(),
+        source: 'git-tree',
+        conversationId: 'conv-alpha',
+        repoRoot: outsideRepo,
+        relPath: 'notes.md',
+        absPath: outsideFile,
+      }),
+      'utf8'
+    );
+    const external = consumePendingOpenRequest('conv-alpha', { workspaces });
+    assert.equal(external?.kind, 'file');
+    assert.equal(external?.virtualRoot, true);
+    assert.equal(external?.readOnly, true);
+    assert.equal(external?.relPath, 'notes.md');
+
+    // 4) Expired request is discarded silently
+    writeFileSync(
+      reqPath,
+      JSON.stringify({
+        id: 'req-expired',
+        createdAt: Date.now() - 10 * 60 * 1000,
+        source: 'git-tree',
+        conversationId: 'conv-alpha',
+        absPath: nestedFile,
+      }),
+      'utf8'
+    );
+    assert.equal(consumePendingOpenRequest('conv-alpha', { workspaces }), null);
+    assert.equal(existsSync(reqPath), false);
+  } finally {
+    delete process.env.FILE_TREE_DATA_DIR;
+    rmSync(base, { recursive: true, force: true });
+  }
 });

@@ -3807,69 +3807,7 @@ function setupEvents() {
       openInpageFindForTab(tab, { openReplace: Boolean(tab.editing), focusReplace: false });
     }
   });
-  $('btn-locate-in-tree').addEventListener('click', async () => {
-    const tab = getActiveTab();
-    if (!tab) return;
-    if (state.treeCollapsed) {
-      state.treeCollapsed = false;
-      $('btn-toggle-tree').classList.remove('active');
-      updateSplitClasses();
-    }
-    if (!$('search-results').hidden) {
-      $('search-input').value = '';
-      state.searchQuery = '';
-      $('btn-search-clear').hidden = true;
-      $('search-results').hidden = true;
-      $('tree-container').hidden = false;
-      $('tree-empty').hidden = true;
-    }
-    if (tab.isBrain || tab.virtualRoot) {
-      state.convContext.expanded = true;
-      if (tab.isBrain) state.convContext.artifactsExpanded = true;
-      else state.convContext.referencesExpanded = true;
-      renderTree();
-      const convRows = $('tree-container').querySelectorAll('.conv-row');
-      for (const r of convRows) {
-        if (r.dataset.root === tab.rootPath && r.dataset.rel === tab.relPath) {
-          r.scrollIntoView({ block: 'center' });
-          r.classList.add('locate-flash');
-          setTimeout(() => r.classList.remove('locate-flash'), 900);
-          return;
-        }
-      }
-      showToast('该文件来自本次对话引用，不在工作区目录树中');
-      return;
-    }
-    let set = state.expandedDirs.get(tab.rootPath);
-    if (!set) {
-      set = new Set(['']);
-      state.expandedDirs.set(tab.rootPath, set);
-    }
-    set.add('');
-    await loadDirectory(tab.rootPath, '', false);
-    const parts = tab.relPath.split('/');
-    for (let i = 1; i < parts.length; i++) {
-      const dir = parts.slice(0, i).join('/');
-      set.add(dir);
-      await loadDirectory(tab.rootPath, dir, false);
-    }
-    renderTree();
-    const rows = $('tree-container').querySelectorAll('.tree-row');
-    let row = null;
-    for (const r of rows) {
-      if (r.dataset.root === tab.rootPath && r.dataset.rel === tab.relPath) {
-        row = r;
-        break;
-      }
-    }
-    if (row) {
-      row.scrollIntoView({ block: 'center' });
-      row.classList.add('locate-flash');
-      setTimeout(() => row.classList.remove('locate-flash'), 900);
-    } else {
-      showToast('当前文件被筛选条件隐藏，请关闭仅看变更或显示忽略目录后重试');
-    }
-  });
+  $('btn-locate-in-tree').addEventListener('click', () => locateTabInTree(getActiveTab(), { silent: false }));
   $('btn-open-external').addEventListener('click', () => openTabExternal(getActiveTab()));
   $('btn-ask-agent').addEventListener('click', () => askAgentForTab(getActiveTab()));
 
@@ -4595,6 +4533,107 @@ async function checkWorkspaceChanges() {
   } catch {}
 }
 
+async function locateTabInTree(tab, { silent = false } = {}) {
+  if (!tab) return;
+  if (state.treeCollapsed) {
+    state.treeCollapsed = false;
+    $('btn-toggle-tree').classList.remove('active');
+    updateSplitClasses();
+  }
+  if (!$('search-results').hidden) {
+    $('search-input').value = '';
+    state.searchQuery = '';
+    $('btn-search-clear').hidden = true;
+    $('search-results').hidden = true;
+    $('tree-container').hidden = false;
+    $('tree-empty').hidden = true;
+  }
+  if (tab.isBrain || tab.virtualRoot) {
+    state.convContext.expanded = true;
+    if (tab.isBrain) state.convContext.artifactsExpanded = true;
+    else state.convContext.referencesExpanded = true;
+    renderTree();
+    const convRows = $('tree-container').querySelectorAll('.conv-row');
+    for (const r of convRows) {
+      if (r.dataset.root === tab.rootPath && r.dataset.rel === tab.relPath) {
+        r.scrollIntoView({ block: 'center' });
+        r.classList.add('locate-flash');
+        setTimeout(() => r.classList.remove('locate-flash'), 900);
+        return;
+      }
+    }
+    if (!silent) showToast('该文件来自本次对话引用，不在工作区目录树中');
+    return;
+  }
+  let set = state.expandedDirs.get(tab.rootPath);
+  if (!set) {
+    set = new Set(['']);
+    state.expandedDirs.set(tab.rootPath, set);
+  }
+  set.add('');
+  await loadDirectory(tab.rootPath, '', false);
+  const parts = tab.relPath.split('/');
+  for (let i = 1; i < parts.length; i++) {
+    const dir = parts.slice(0, i).join('/');
+    set.add(dir);
+    await loadDirectory(tab.rootPath, dir, false);
+  }
+  renderTree();
+  const rows = $('tree-container').querySelectorAll('.tree-row');
+  let row = null;
+  for (const r of rows) {
+    if (r.dataset.root === tab.rootPath && r.dataset.rel === tab.relPath) {
+      row = r;
+      break;
+    }
+  }
+  if (row) {
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('locate-flash');
+    setTimeout(() => row.classList.remove('locate-flash'), 900);
+  } else if (!silent) {
+    showToast('当前文件被筛选条件隐藏，请关闭仅看变更或显示忽略目录后重试');
+  }
+}
+
+let pendingOpenReqBusy = false;
+let lastHandledOpenReqId = '';
+
+async function checkPendingOpenRequest() {
+  if (pendingOpenReqBusy) return;
+  pendingOpenReqBusy = true;
+  try {
+    const res = await fetchApi('/api/consume-open-request', {
+      conversationId: state.conversationId,
+    });
+    if (!res.ok || !res.request) return;
+    const req = res.request;
+    if (req.id && req.id === lastHandledOpenReqId) return;
+    if (req.id) lastHandledOpenReqId = req.id;
+
+    if (req.kind !== 'file') {
+      if (req.error) showToast(req.error);
+      return;
+    }
+
+    await openFileTab(req.rootPath, req.relPath, {
+      rootName: req.rootName,
+      isBrain: Boolean(req.isBrain),
+      virtualRoot: Boolean(req.virtualRoot),
+      forceReload: true,
+    });
+    const tab = getActiveTab();
+    if (tab && req.locateInTree && !req.virtualRoot) {
+      await locateTabInTree(tab, { silent: true });
+    }
+    showToast(`已从 Git Tree 打开 ${req.relPath}`);
+  } catch {
+    // 轮询期间忽略瞬时网络异常
+  } finally {
+    pendingOpenReqBusy = false;
+  }
+}
+
 async function init() {
   migrateLegacyExtraRoots();
   try {
@@ -4621,6 +4660,7 @@ async function init() {
   setupEvents();
   try {
     await syncWorkspaces(true);
+    await checkPendingOpenRequest();
   } catch (err) {
     $('header-title').textContent = 'File Tree';
     showToast(`初始化失败: ${err?.message || err}`);
@@ -4639,10 +4679,22 @@ async function init() {
     });
   }
 
-  window.addEventListener('focus', () => syncWorkspaces(false));
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') syncWorkspaces(false);
+  window.addEventListener('focus', async () => {
+    await syncWorkspaces(false);
+    await checkPendingOpenRequest();
   });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible') {
+      await syncWorkspaces(false);
+      await checkPendingOpenRequest();
+    }
+  });
+
+  // Fast lightweight watcher for cross-plugin open requests (e.g. Git Tree -> File Tree)
+  setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    checkPendingOpenRequest();
+  }, 1000);
 
   // Live workspace change watcher + disk sync for active text/markdown preview
   setInterval(() => {

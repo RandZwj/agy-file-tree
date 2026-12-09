@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.2.2
+- **Cross-Plugin Open & Locate Handoff**: Added `POST /api/consume-open-request` and one-shot local handoff consumption so `agy-git-tree` (or other compatible plugins) can send a working-tree file to File Tree, automatically opening the file, revealing and highlighting it in the sidebar tree, isolating requests by `conversationId`, mapping nested sub-repo files into parent workspaces, and falling back to read-only virtual preview for external repos/worktrees.
+
 ## v1.2.1
 - **Multiline Syntax Highlighting Fix**: Wrap multiline tokens (XML/HTML `<!-- ... -->` comments, `/* ... */` block comments, CDATA, and multiline strings) per line so line-based code rendering keeps balanced `<span>` styling across every line; also keep unclosed `<!--` / `/*` comments highlighted as comments instead of meta tags.
 - **Mermaid Error Isolation & Viewport Lock**: Enable `suppressErrorRendering: true`, render Mermaid diagrams inside a fixed offscreen sandbox with guaranteed DOM cleanup, and lock `html, body` with `overflow: clip` so syntax errors never leak bomb SVGs to the page bottom or shift the header/search bar out of view on `scrollIntoView`.
