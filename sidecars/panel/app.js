@@ -1554,10 +1554,16 @@ async function renderMermaidDiagrams(container) {
       const uid = `mmd-svg-${mermaidRenderSeq++}`;
       // 使用脱离文档流的隐藏沙箱容器渲染，防止 Mermaid 语法报错时向 body 底部泄漏错误 SVG 撑破布局
       const sandbox = document.createElement('div');
-      sandbox.style.cssText = 'position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;overflow:hidden;';
+      sandbox.style.cssText = 'position:fixed;left:-99999px;top:0;width:100%;visibility:hidden;pointer-events:none;overflow:hidden;';
       document.body.appendChild(sandbox);
       try {
         const res = await mermaid.render(uid, src, sandbox);
+        // 先移除沙箱及可能泄漏的临时节点，再写入目标容器，避免误删已挂载的 <svg id="${uid}">
+        sandbox.remove();
+        for (const tempId of [uid, `d${uid}`, `i${uid}`]) {
+          const leaked = document.getElementById(tempId);
+          if (leaked && !node.contains(leaked)) leaked.remove();
+        }
         if (!node.isConnected) continue;
         node.innerHTML = res.svg || '';
         const block = node.closest('.md-mermaid-block');
@@ -1578,9 +1584,10 @@ async function renderMermaidDiagrams(container) {
         if (srcPre) srcPre.hidden = false;
       } finally {
         sandbox.remove();
-        document.getElementById(uid)?.remove();
-        document.getElementById(`d${uid}`)?.remove();
-        document.getElementById(`i${uid}`)?.remove();
+        for (const tempId of [uid, `d${uid}`, `i${uid}`]) {
+          const leaked = document.getElementById(tempId);
+          if (leaked && !node.contains(leaked)) leaked.remove();
+        }
       }
     }
   } catch (err) {
@@ -1978,7 +1985,13 @@ async function submitAnnotationsToAgent(annos, tab) {
   }
 }
 
+let selPopoverTimer = null;
+
 function hideSelectionPopover() {
+  if (selPopoverTimer !== null) {
+    clearTimeout(selPopoverTimer);
+    selPopoverTimer = null;
+  }
   const pop = $('selection-popover');
   if (pop) pop.hidden = true;
   state.pendingSelection = null;
@@ -1990,13 +2003,230 @@ function showSelectionPopoverAt(rect, selInfo) {
   state.pendingSelection = selInfo;
   pop.hidden = false;
   const popRect = pop.getBoundingClientRect();
-  const top = Math.max(8, rect.top - popRect.height - 8);
+  const viewerRect = $('viewer-body')?.getBoundingClientRect();
+  const margin = 8;
+  const minTop = Math.max(margin, (viewerRect?.top || 0) + 4);
+  const maxTop = Math.max(margin, window.innerHeight - popRect.height - margin);
+  let top = rect.top - popRect.height - margin;
+  if (top < minTop) {
+    const below = rect.bottom + margin;
+    top = below <= maxTop ? below : minTop;
+  }
+  top = Math.min(maxTop, Math.max(margin, top));
   const left = Math.min(
-    window.innerWidth - popRect.width - 8,
-    Math.max(8, rect.left + rect.width / 2 - popRect.width / 2)
+    window.innerWidth - popRect.width - margin,
+    Math.max(margin, rect.left + rect.width / 2 - popRect.width / 2)
   );
-  pop.style.top = `${top}px`;
-  pop.style.left = `${left}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.style.left = `${Math.round(left)}px`;
+}
+
+function nodeToElement(node) {
+  if (!node) return null;
+  return node.nodeType === 1 ? node : node.parentElement;
+}
+
+function isAtStartOfCodeLine(container, offset, lineEl) {
+  if (offset !== 0 || !lineEl) return false;
+  if (container === lineEl) return true;
+  const el = nodeToElement(container);
+  if (el?.closest('.line-num')) return true;
+  const codeSpan = lineEl.querySelector('.line-code');
+  if (!codeSpan) return false;
+  if (container === codeSpan) return true;
+  try {
+    const r = document.createRange();
+    r.setStart(codeSpan, 0);
+    r.setEnd(container, 0);
+    return r.toString().length === 0;
+  } catch {
+    return false;
+  }
+}
+
+function getSelectionAnchorRect(range, body) {
+  const viewerRect = body?.getBoundingClientRect();
+  const rawRects = Array.from(range.getClientRects ? range.getClientRects() : []).filter(
+    (r) => r && (r.width > 0 || r.height > 0)
+  );
+  if (rawRects.length > 0 && viewerRect) {
+    const visible = rawRects.filter(
+      (r) =>
+        r.bottom > viewerRect.top &&
+        r.top < viewerRect.bottom &&
+        r.right > viewerRect.left &&
+        r.left < viewerRect.right
+    );
+    const list = visible.length > 0 ? visible : rawRects;
+    let top = Infinity;
+    let left = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const r of list) {
+      if (r.top < top) top = r.top;
+      if (r.left < left) left = r.left;
+      if (r.right > right) right = r.right;
+      if (r.bottom > bottom) bottom = r.bottom;
+    }
+    if (Number.isFinite(top) && Number.isFinite(left)) {
+      return { top, left, right, bottom, width: right - left, height: bottom - top };
+    }
+  }
+  const rect = range.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) return null;
+  return rect;
+}
+
+function resolveViewerSelection(tab) {
+  if (!tab || tab.editing || !tab.file) return null;
+  if (tab.file.kind !== 'markdown' && tab.file.kind !== 'text') return null;
+
+  const body = $('viewer-body');
+  if (!body) return null;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+
+  const rawText = sel.toString();
+  const trimmed = rawText.trim();
+  if (trimmed.length < 1) return null;
+
+  const range = sel.getRangeAt(0);
+  const commonEl = nodeToElement(range.commonAncestorContainer);
+  const startEl = nodeToElement(range.startContainer);
+  const endEl = nodeToElement(range.endContainer);
+
+  const inViewer =
+    (commonEl && body.contains(commonEl)) ||
+    (startEl && body.contains(startEl)) ||
+    (endEl && body.contains(endEl));
+  if (!inViewer) return null;
+
+  const ignoredSel = '.inline-anno-stack, .inline-anno-editor, .code-anno-row, .md-code-header, .md-block-anno-btn';
+  if (
+    commonEl?.closest(ignoredSel) ||
+    (startEl?.closest(ignoredSel) && endEl?.closest(ignoredSel))
+  ) {
+    return null;
+  }
+
+  const rect = getSelectionAnchorRect(range, body);
+  if (!rect) return null;
+
+  // 1) Markdown 渲染视图
+  if (tab.file.kind === 'markdown' && tab.mdMode === 'rendered') {
+    const mdBody = body.querySelector('.md-body');
+    if (!mdBody) return null;
+    let touchesMd =
+      (startEl && mdBody.contains(startEl)) || (endEl && mdBody.contains(endEl));
+    if (!touchesMd) {
+      try {
+        touchesMd = range.intersectsNode(mdBody);
+      } catch {
+        touchesMd = false;
+      }
+    }
+    if (!touchesMd) return null;
+
+    let startBlk = startEl?.closest('.md-block') || null;
+    let endBlk = endEl?.closest('.md-block') || null;
+    if (!startBlk || !endBlk) {
+      const blocks = mdBody.querySelectorAll('.md-block');
+      for (const blk of blocks) {
+        let hit = false;
+        try {
+          hit = range.intersectsNode(blk);
+        } catch {
+          hit = false;
+        }
+        if (!hit) continue;
+        if (!startBlk) startBlk = blk;
+        endBlk = blk;
+      }
+    }
+    const anchorBlk = endBlk || startBlk || commonEl?.closest('.md-block') || null;
+    const lineStart = Number(startBlk?.dataset.lineStart) || Number(anchorBlk?.dataset.lineStart) || null;
+    const lineEnd =
+      Number(endBlk?.dataset.lineEnd) ||
+      Number(endBlk?.dataset.lineStart) ||
+      Number(anchorBlk?.dataset.lineEnd) ||
+      lineStart;
+
+    return {
+      rect,
+      info: {
+        targetType: 'md-selection',
+        blockId: anchorBlk?.dataset.blockId || '',
+        lineStart,
+        lineEnd,
+        quote: trimmed.slice(0, 260),
+        rawText: trimmed,
+      },
+    };
+  }
+
+  // 2) 代码 / 纯文本 / Markdown 源码只读视图
+  const codeView = body.querySelector('.code-view');
+  if (!codeView) return null;
+  let touchesCode =
+    (startEl && codeView.contains(startEl)) || (endEl && codeView.contains(endEl));
+  if (!touchesCode) {
+    try {
+      touchesCode = range.intersectsNode(codeView);
+    } catch {
+      touchesCode = false;
+    }
+  }
+  if (!touchesCode) return null;
+
+  const startLineEl = startEl?.closest('.code-line') || null;
+  const endLineEl = endEl?.closest('.code-line') || null;
+  let lineStart = startLineEl ? Number(startLineEl.dataset.line) : null;
+  let lineEnd = endLineEl ? Number(endLineEl.dataset.line) : null;
+
+  if (
+    lineStart &&
+    lineEnd &&
+    lineEnd > lineStart &&
+    isAtStartOfCodeLine(range.endContainer, range.endOffset, endLineEl)
+  ) {
+    lineEnd -= 1;
+  }
+
+  if (!lineStart || !lineEnd) {
+    const lines = codeView.querySelectorAll('.code-line');
+    for (const lineEl of lines) {
+      const codeSpan = lineEl.querySelector('.line-code') || lineEl;
+      let hit = false;
+      try {
+        hit = range.intersectsNode(codeSpan);
+      } catch {
+        hit = false;
+      }
+      if (!hit) continue;
+      const ln = Number(lineEl.dataset.line);
+      if (!ln) continue;
+      if (!lineStart) lineStart = ln;
+      lineEnd = ln;
+    }
+  }
+
+  if (lineStart && lineEnd && lineEnd < lineStart) {
+    const tmp = lineStart;
+    lineStart = lineEnd;
+    lineEnd = tmp;
+  }
+
+  return {
+    rect,
+    info: {
+      targetType: 'code-lines',
+      blockId: '',
+      lineStart: lineStart || 1,
+      lineEnd: lineEnd || lineStart || 1,
+      quote: trimmed.replace(/\s+/g, ' ').slice(0, 260),
+      rawText: rawText.replace(/^\r?\n+|\r?\n+$/g, '') || trimmed,
+    },
+  };
 }
 
 async function handleMarkdownFileLink(rawHref, tab) {
@@ -2887,8 +3117,6 @@ function renderViewer() {
     .join('');
 
   body.innerHTML = `${truncHtml}<div class="code-view${tab.wrap ? ' wrap' : ''}">${renderedLines}</div>`;
-  const codeEdEl = body.querySelector('.inline-anno-editor');
-  if (codeEdEl) bindInlineAnnoEditor(codeEdEl);
 
   if (findQ) {
     applyInPageFindHighlights(tab, body);
@@ -2902,6 +3130,12 @@ function renderViewer() {
     tab.jumpLine = null;
   } else {
     body.scrollTop = tab.scrollTop || 0;
+  }
+
+  const codeEdEl = body.querySelector('.inline-anno-editor');
+  if (codeEdEl) {
+    bindInlineAnnoEditor(codeEdEl);
+    codeEdEl.scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -4123,50 +4357,59 @@ function setupEvents() {
     }
   });
 
-  // Markdown text-selection popover for inline annotations & Ask Agent
-  $('viewer-body').addEventListener('mouseup', () => {
-    const tab = getActiveTab();
-    if (!tab || tab.editing || tab.file?.kind !== 'markdown' || tab.mdMode !== 'rendered') {
-      hideSelectionPopover();
+  // Text-selection popover for inline annotations, Ask Agent & Copy (Markdown & Code preview)
+  let viewerSelecting = false;
+  const scheduleSelectionPopoverCheck = () => {
+    if (selPopoverTimer !== null) {
+      clearTimeout(selPopoverTimer);
+      selPopoverTimer = null;
+    }
+    selPopoverTimer = setTimeout(() => {
+      selPopoverTimer = null;
+      const tab = getActiveTab();
+      const resolved = resolveViewerSelection(tab);
+      if (!resolved) {
+        hideSelectionPopover();
+        return;
+      }
+      showSelectionPopoverAt(resolved.rect, resolved.info);
+    }, 10);
+  };
+
+  $('viewer-body').addEventListener('mousedown', (e) => {
+    if (e.button === 0) viewerSelecting = true;
+  });
+
+  document.addEventListener('mouseup', (e) => {
+    if (e.target.closest('#selection-popover')) {
+      viewerSelecting = false;
       return;
     }
-    setTimeout(() => {
-      const sel = window.getSelection();
-      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-        hideSelectionPopover();
-        return;
-      }
-      const text = sel.toString().trim();
-      if (text.length < 1) {
-        hideSelectionPopover();
-        return;
-      }
-      const range = sel.getRangeAt(0);
-      const container = range.commonAncestorContainer;
-      const el = container.nodeType === 1 ? container : container.parentElement;
-      if (!el || !el.closest('.md-body') || el.closest('.inline-anno-stack, .inline-anno-editor, .md-code-header')) {
-        hideSelectionPopover();
-        return;
-      }
-      const blk = el.closest('.md-block');
-      const rect = range.getBoundingClientRect();
-      if (!rect || (rect.width === 0 && rect.height === 0)) {
-        hideSelectionPopover();
-        return;
-      }
-      showSelectionPopoverAt(rect, {
-        blockId: blk?.dataset.blockId || '',
-        lineStart: Number(blk?.dataset.lineStart) || null,
-        lineEnd: Number(blk?.dataset.lineEnd) || Number(blk?.dataset.lineStart) || null,
-        quote: text.slice(0, 260),
-      });
-    }, 10);
+    const wasSelecting = viewerSelecting;
+    viewerSelecting = false;
+    if (!wasSelecting && !$('viewer-body').contains(e.target)) return;
+    scheduleSelectionPopoverCheck();
+  });
+
+  document.addEventListener('keyup', (e) => {
+    if (!e.shiftKey && e.key !== 'Shift') return;
+    const tab = getActiveTab();
+    if (!tab || tab.editing) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      if (!$('selection-popover').hidden) hideSelectionPopover();
+      return;
+    }
+    const anchorEl = nodeToElement(sel.anchorNode);
+    if (anchorEl && $('viewer-body').contains(anchorEl)) {
+      scheduleSelectionPopoverCheck();
+    }
   });
 
   $('viewer-body').addEventListener('scroll', () => {
     const tab = getActiveTab();
     if (tab && !tab.editing) tab.scrollTop = $('viewer-body').scrollTop;
-    if (!$('selection-popover').hidden) hideSelectionPopover();
+    if (!$('selection-popover').hidden || selPopoverTimer !== null) hideSelectionPopover();
   }, { passive: true });
 
   document.addEventListener('mousedown', (e) => {
@@ -4186,8 +4429,8 @@ function setupEvents() {
       rootPath: tab.rootPath,
       rootName: tab.rootName,
       relPath: tab.relPath,
-      targetType: 'md-selection',
-      blockId: sel.blockId,
+      targetType: sel.targetType || 'md-selection',
+      blockId: sel.blockId || '',
       lineStart: sel.lineStart,
       lineEnd: sel.lineEnd,
       quote: sel.quote,
@@ -4203,14 +4446,21 @@ function setupEvents() {
     hideSelectionPopover();
     const fullPath = `${tab.rootPath}/${tab.relPath}`;
     const lineRef = sel.lineStart ? `#L${sel.lineStart}${sel.lineEnd && sel.lineEnd !== sel.lineStart ? `-L${sel.lineEnd}` : ''}` : '';
-    sendToAgent(`关于 \`${tab.relPath}${lineRef}\`（完整路径：\`${fullPath}\`）中的这段内容：\n> ${sel.quote}\n\n请帮我解释或优化。`);
+    if (sel.targetType === 'code-lines') {
+      const lang = tab.file?.language || '';
+      const snippet = (sel.rawText || sel.quote).slice(0, 4000);
+      sendToAgent(`关于 \`${tab.relPath}${lineRef}\`（完整路径：\`${fullPath}\`）中的这段代码：\n\`\`\`${lang}\n${snippet}\n\`\`\`\n\n请帮我解释或优化。`);
+    } else {
+      const snippet = (sel.rawText || sel.quote).slice(0, 2000).replace(/\r?\n/g, '\n> ');
+      sendToAgent(`关于 \`${tab.relPath}${lineRef}\`（完整路径：\`${fullPath}\`）中的这段内容：\n> ${snippet}\n\n请帮我解释或优化。`);
+    }
   });
 
   $('btn-sel-copy').addEventListener('click', () => {
     const sel = state.pendingSelection;
     if (!sel) return;
     hideSelectionPopover();
-    fetchApi('/api/copy', { text: sel.quote }).then(() => showToast('已复制选中文本'));
+    fetchApi('/api/copy', { text: sel.rawText || sel.quote }).then(() => showToast('已复制选中文本'));
   });
 
   $('btn-annotate-line-ref').addEventListener('click', () => {

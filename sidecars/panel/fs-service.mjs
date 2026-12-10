@@ -196,7 +196,14 @@ export async function getWorkspaceGitStatus(rootPath, { force = false } = {}) {
     const { stdout } = await execFileAsync(
       'git',
       ['-C', rootReal, '-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-uall', '-z'],
-      { timeout: 4000, maxBuffer: 4 * 1024 * 1024 }
+      {
+        timeout: 4000,
+        maxBuffer: 4 * 1024 * 1024,
+        env: {
+          ...process.env,
+          GIT_OPTIONAL_LOCKS: '0',
+        },
+      }
     );
 
     const tokens = String(stdout || '').split('\0').filter(Boolean);

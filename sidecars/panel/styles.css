@@ -800,6 +800,7 @@ body {
   text-align: right;
   color: var(--text-muted);
   user-select: none;
+  -webkit-user-select: none;
   cursor: pointer;
   flex-shrink: 0;
   opacity: 0.7;

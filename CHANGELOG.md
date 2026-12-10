@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.4
+- **Code & Plaintext Selection Popover**: Extended the floating text-selection toolbar (`Add Annotation`, `Ask Agent`, `Copy`) to read-only code, plaintext, and Markdown source views in addition to rendered Markdown, accurately resolving selected line ranges into `code-lines` inline annotations, sending language-fenced snippets to Agent, and fixing drag-outside / `Shift+Arrow` / viewport-flip edge cases.
+- **Mermaid Rendering Cleanup Fix**: Removed the offscreen render sandbox before mounting the rendered SVG and restricted cleanup to nodes outside the target canvas so rendered Mermaid diagrams (e.g., sequence diagrams) are never stripped right after rendering, while giving the offscreen sandbox `width: 100%` for accurate layout measurement.
+- **Lock-Free Git Status Polling**: Set `GIT_OPTIONAL_LOCKS=0` on background `git status` polling so File Tree does not contend on `.git/index.lock` with Git Tree or external Git operations.
+
 ## v1.2.3
 - **Tab Pinning & Close Protection**: Added right-click "Pin / Unpin Tab" in the preview tab bar; pinned tabs stay grouped on the left with a visual divider and a clickable pin icon, and are protected from `MAX_TABS` auto-eviction, middle-click / `Cmd+W` accidental closes, and batch close actions ("Close Others", "Close to the Right", "Close All Unpinned"), with disabled states for empty batch targets.
 
